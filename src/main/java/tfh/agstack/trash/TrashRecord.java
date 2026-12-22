@@ -1,6 +1,6 @@
 package tfh.agstack.trash;
 
-import net.minecraft.item.ItemStack;
+import net.minecraft.world.item.ItemStack;
 
 public class TrashRecord {
     private final ItemStack item;

@@ -1,19 +1,19 @@
 package tfh.agstack.network;
 
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
-import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import tfh.agstack.Agstack;
 
-public record CyclePrimaryPayload(int direction) implements CustomPayload {
-    public static final CustomPayload.Id<CyclePrimaryPayload> ID = new CustomPayload.Id<>(Agstack.id("cycle_primary"));
-    public static final PacketCodec<RegistryByteBuf, CyclePrimaryPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.INTEGER, CyclePrimaryPayload::direction,
+public record CyclePrimaryPayload(int direction) implements CustomPacketPayload {
+    public static final CustomPacketPayload.Type<CyclePrimaryPayload> ID = new CustomPacketPayload.Type<>(Agstack.id("cycle_primary"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, CyclePrimaryPayload> CODEC = StreamCodec.composite(
+            ByteBufCodecs.INT, CyclePrimaryPayload::direction,
             CyclePrimaryPayload::new
     );
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

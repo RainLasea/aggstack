@@ -1,11 +1,11 @@
 package tfh.agstack.api;
 
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
+import net.minecraft.world.item.ItemStack;
 import tfh.agstack.component.AggregatedStackComponent;
 import tfh.agstack.component.ModDataComponents;
 
-import java.util.ArrayList;
+import tfh.agstack.util.AggregationHelper;
+
 import java.util.List;
 
 public final class AggregatedStackHelper implements AggregatedStackAPI {
@@ -15,59 +15,52 @@ public final class AggregatedStackHelper implements AggregatedStackAPI {
 
     @Override
     public boolean isAggregatedStack(ItemStack stack) {
-        return stack != null && stack.contains(ModDataComponents.AGGREGATED_STACK);
+        return stack != null && stack.has(ModDataComponents.AGGREGATED_STACK.get());
     }
 
     @Override
     public List<ItemStack> getSubItems(ItemStack stack) {
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
+        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK.get());
         if (comp == null || comp.subItems().isEmpty()) {
             return List.of();
         }
-        return new ArrayList<>(comp.subItems());
+        return comp.subItems().stream().map(ItemStack::copy).toList();
     }
 
     @Override
     public ItemStack getPrimaryItem(ItemStack stack) {
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
+        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK.get());
         if (comp == null) {
             return ItemStack.EMPTY;
         }
-        return comp.getPrimary();
+        return comp.getPrimary().copy();
     }
 
     @Override
     public boolean setPrimaryItem(ItemStack stack, int index) {
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
+        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK.get());
         if (comp == null || index < 0 || index >= comp.subItems().size()) {
             return false;
         }
-        stack.set(ModDataComponents.AGGREGATED_STACK, comp.withNewPrimary(index));
+        if (!comp.getSubItem(index).is(stack.getItem())) return false;
+        comp.withNewPrimary(index).applyToItemStack(stack);
         return true;
     }
 
     @Override
     public boolean addSubItem(ItemStack stack, ItemStack subItem) {
-        if (subItem.isEmpty()) return false;
-
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
-        if (comp == null) {
-            // 如果原物品不是聚合槽，转换为聚合槽
-            AggregatedStackComponent newComp = new AggregatedStackComponent(
-                    List.of(subItem.copy()), 0
-            );
-            stack.set(ModDataComponents.AGGREGATED_STACK, newComp);
-            return true;
-        }
-
-        AggregatedStackComponent newComp = comp.addSubItem(subItem);
-        stack.set(ModDataComponents.AGGREGATED_STACK, newComp);
+        if (stack.isEmpty() || subItem.isEmpty() || isAggregatedStack(subItem)) return false;
+        if (!AggregationHelper.canAggregate(stack, subItem)) return false;
+        var comp = AggregatedStackComponent.contents(stack);
+        var next = comp.addSubItem(subItem);
+        if (next == comp) return false;
+        next.applyToItemStack(stack);
         return true;
     }
 
     @Override
     public ItemStack removeSubItem(ItemStack stack, int index) {
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
+        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK.get());
         if (comp == null) {
             return ItemStack.EMPTY;
         }
@@ -76,9 +69,10 @@ public final class AggregatedStackHelper implements AggregatedStackAPI {
         AggregatedStackComponent newComp = comp.removeSubItem(index);
 
         if (newComp == null) {
-            stack.remove(ModDataComponents.AGGREGATED_STACK);
+            stack.setCount(0);
         } else {
-            stack.set(ModDataComponents.AGGREGATED_STACK, newComp);
+            if (!newComp.getPrimary().is(stack.getItem())) return ItemStack.EMPTY;
+            newComp.applyToItemStack(stack);
         }
 
         return removed;
@@ -86,19 +80,14 @@ public final class AggregatedStackHelper implements AggregatedStackAPI {
 
     @Override
     public int getSubItemCount(ItemStack stack) {
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
-        return comp == null ? 0 : comp.totalCount();
+        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK.get());
+        return comp == null ? 0 : comp.getSubItemCount();
     }
 
     @Override
     public ItemStack createAggregatedStack(ItemStack item) {
         if (item.isEmpty()) return ItemStack.EMPTY;
 
-        ItemStack result = new ItemStack(item.getItem());
-        AggregatedStackComponent comp = new AggregatedStackComponent(
-                List.of(item.copy()), 0
-        );
-        result.set(ModDataComponents.AGGREGATED_STACK, comp);
-        return result;
+        return item.copy();
     }
 }

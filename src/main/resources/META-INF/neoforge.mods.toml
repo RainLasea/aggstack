@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+issueTrackerURL="https://github.com/s220515001/agstack/issues"
+
+[[mods]]
+modId="agstack"
+version="${version}"
+displayName="AggStack"
+authors="_375_!"
+logoFile="assets/agstack/icon.png"
+description="Group items with different data components in a single inventory slot."
+
+[[mixins]]
+config="agstack.mixins.json"
+
+[[dependencies.agstack]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,21.2)"
+side="BOTH"
+
+[[dependencies.agstack]]
+modId="minecraft"
+type="required"
+versionRange="[${minecraft_version}]"
+side="BOTH"

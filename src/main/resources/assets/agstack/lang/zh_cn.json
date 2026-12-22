@@ -3,7 +3,7 @@
   "agstack.config.server_section": "服务端配置（需要 OP 权限）",
   "agstack.config.client_section": "客户端配置",
   "agstack.config.enabled": "启用模组",
-  "agstack.config.max_sub_items": "最大子物品数量",
+  "agstack.config.max_sub_items": "容量按物品自身的堆叠上限计算",
   "agstack.config.auto_pickup": "自动拾取并聚合",
   "agstack.config.transfer_priority": "转移优先级",
   "agstack.config.transfer_priority.primary_first": "顶层优先",
@@ -26,6 +26,12 @@
   "key.agstack.expand_panel": "展开聚合槽面板",
   "agstack.config.blacklist": "黑名单管理",
   "agstack.blacklist.title": "选择禁止聚合的物品",
-  "key.agstack.armor_switch": "装备切换"
-
+  "key.agstack.armor_switch": "装备切换",
+  "agstack.config.allow_weapon_diff": "不同材质工具聚合",
+  "agstack.config.allow_armor_diff": "不同材质盔甲聚合",
+  "agstack.config.trash_enabled": "启用回收站",
+  "agstack.config.trash_retention": "撤销时限（秒）",
+  "agstack.blacklist.search": "搜索物品",
+  "agstack.blacklist.blacklisted": "已禁用聚合，点击恢复",
+  "agstack.blacklist.click_to_toggle": "点击禁用聚合"
 }

@@ -1,7 +1,6 @@
 package tfh.agstack.api;
 
-import net.minecraft.item.ItemStack;
-import tfh.agstack.component.ModDataComponents;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.List;
 
@@ -45,8 +44,8 @@ public interface AggregatedStackAPI {
     int getSubItemCount(ItemStack stack);
 
     /**
-     * 将普通物品转换为聚合槽
-     * @return 新的聚合槽物品栈
+     * 复制初始物品。添加第二个子物品时才创建聚合组件。
+     * @return 独立的物品栈副本
      */
     ItemStack createAggregatedStack(ItemStack item);
 }

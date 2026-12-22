@@ -1,47 +1,24 @@
 package tfh.agstack.network;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.item.ItemStack;
-import net.minecraft.screen.ScreenHandler;
-import net.minecraft.screen.slot.Slot;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
 import tfh.agstack.component.AggregatedStackComponent;
 import tfh.agstack.component.ModDataComponents;
 
-public class CycleSlotPrimaryHandler implements ServerPlayNetworking.PlayPayloadHandler<CycleSlotPrimaryPayload> {
-    @Override
-    public void receive(CycleSlotPrimaryPayload payload, ServerPlayNetworking.Context context) {
-        ServerPlayerEntity player = context.player();
-        ScreenHandler handler = player.currentScreenHandler;
-
-        if (handler.syncId != payload.syncId()) return;
-
-        // 根据 inventoryClassName 和 slotIndex 查找槽位（保留之前的通用方案）
-        Slot targetSlot = null;
-        for (Slot slot : handler.slots) {
-            if (slot.inventory.getClass().getName().equals(payload.inventoryClassName()) &&
-                    slot.getIndex() == payload.slotIndex()) {
-                targetSlot = slot;
-                break;
-            }
-        }
-        if (targetSlot == null) return;
-
-        ItemStack stack = targetSlot.getStack();
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
-        if (comp == null || comp.isEmpty()) return;
-
-        int size = comp.subItems().size();
-        int newIndex = comp.primaryIndex() + payload.direction();
-        if (newIndex < 0) newIndex += size;
-        if (newIndex >= size) newIndex %= size;
-
-        if (newIndex != comp.primaryIndex()) {
-            AggregatedStackComponent newComp = comp.withNewPrimary(newIndex);
-            // 重新创建外层 ItemStack
-            ItemStack newStack = AggregatedStackComponent.createAggregatedStack(newComp);
-            targetSlot.setStack(newStack);
-            handler.sendContentUpdates();
-        }
+public class CycleSlotPrimaryHandler {
+    public static void handle(CycleSlotPrimaryPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) return;
+        var menu = player.containerMenu;
+        if (menu.containerId != payload.syncId() || !menu.stillValid(player)) return;
+        if (payload.slotIndex() < 0 || payload.slotIndex() >= menu.slots.size()) return;
+        Slot slot = menu.getSlot(payload.slotIndex());
+        var comp = slot.getItem().get(ModDataComponents.AGGREGATED_STACK.get());
+        if (comp == null || comp.isEmpty() || !slot.isActive() || slot.isFake() || !slot.mayPickup(player)) return;
+        ItemStack replacement = AggregatedStackComponent.createAggregatedStack(comp.cycle(payload.direction()));
+        if (!slot.mayPlace(replacement)) return;
+        slot.set(replacement);
+        menu.broadcastChanges();
     }
 }

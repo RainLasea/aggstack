@@ -1,42 +1,41 @@
 package tfh.agstack.network;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.item.ItemStack;
-import net.minecraft.screen.ScreenHandler;
-import net.minecraft.screen.slot.Slot;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.server.level.ServerPlayer;
 import tfh.agstack.config.ModConfig;
 import tfh.agstack.trash.TrashManager;
 import tfh.agstack.trash.TrashRecord;
 
-public class TrashDeleteHandler implements ServerPlayNetworking.PlayPayloadHandler<TrashDeletePayload> {
-    @Override
-    public void receive(TrashDeletePayload payload, ServerPlayNetworking.Context context) {
-        ServerPlayerEntity player = context.player();
+public class TrashDeleteHandler {
+    public static void handle(TrashDeletePayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) return;
         ModConfig config = ModConfig.get();
         if (!config.trashEnabled) return;
 
-        ScreenHandler handler = player.currentScreenHandler;
-        if (handler.syncId != payload.syncId()) return;
+        AbstractContainerMenu handler = player.containerMenu;
+        if (handler.containerId != payload.syncId()) return;
 
         // 检查光标是否为空
-        if (!handler.getCursorStack().isEmpty()) return;
+        if (!handler.getCarried().isEmpty()) return;
 
         // 验证槽位索引
         if (payload.slotIndex() < 0 || payload.slotIndex() >= handler.slots.size()) return;
 
         Slot slot = handler.getSlot(payload.slotIndex());
-        if (slot == null) return;
+        if (slot.isFake() || !slot.isActive() || !slot.mayPickup(player) || !handler.stillValid(player)) return;
 
-        ItemStack stack = slot.getStack();
-        if (stack.isEmpty()) return;
+        ItemStack stack = slot.getItem();
+        if (stack.isEmpty() || !slot.mayPlace(stack)) return;
 
         // 创建记录，覆盖旧记录
-        TrashRecord record = new TrashRecord(stack, handler.syncId, payload.slotIndex(), System.currentTimeMillis());
-        TrashManager.addRecord(player.getUuid(), record);
+        TrashRecord record = new TrashRecord(stack, handler.containerId, payload.slotIndex(), System.currentTimeMillis());
+        TrashManager.addRecord(player.getUUID(), record);
 
         // 清空槽位
-        slot.setStack(ItemStack.EMPTY);
-        handler.sendContentUpdates();
+        slot.set(ItemStack.EMPTY);
+        handler.broadcastChanges();
     }
 }

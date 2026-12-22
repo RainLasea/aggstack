@@ -1,40 +1,38 @@
 package tfh.agstack.config;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.CyclingButtonWidget;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.text.Text;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 import tfh.agstack.network.ConfigSyncPayload;
 
 public class ConfigScreen extends Screen {
     private final Screen parent;
     private ModConfig workingConfig;
-    private boolean hasChildScreen = false;
 
-    private CyclingButtonWidget<Boolean> enabledToggle;
-    private TextFieldWidget maxSubItemsField;
-    private CyclingButtonWidget<Boolean> autoPickupToggle;
-    private CyclingButtonWidget<Boolean> allowWeaponToggle;
-    private CyclingButtonWidget<Boolean> allowArmorToggle;
-    private CyclingButtonWidget<ModConfig.ExpandBehavior> expandBehaviorButton;
-    private ButtonWidget expandKeyButton;
-    private CyclingButtonWidget<ModConfig.DeathDrop> deathDropButton;
-    private CyclingButtonWidget<Boolean> creativeAutoToggle;
-    private ButtonWidget splitKeyButton;
-    private ButtonWidget configKeyButton;
-    private ButtonWidget blacklistButton;
+    private CycleButton<Boolean> enabledToggle;
+    private CycleButton<Boolean> autoPickupToggle;
+    private CycleButton<Boolean> allowWeaponToggle;
+    private CycleButton<Boolean> allowArmorToggle;
+    private CycleButton<ModConfig.ExpandBehavior> expandBehaviorButton;
+    private Button expandKeyButton;
+    private CycleButton<ModConfig.DeathDrop> deathDropButton;
+    private CycleButton<Boolean> creativeAutoToggle;
+    private Button splitKeyButton;
+    private Button configKeyButton;
+    private Button blacklistButton;
 
     // 垃圾桶控件
-    private CyclingButtonWidget<Boolean> trashEnabledToggle;
-    private TextFieldWidget trashRetentionField;
+    private CycleButton<Boolean> trashEnabledToggle;
+    private EditBox trashRetentionField;
 
-    private ButtonWidget doneButton;
-    private ButtonWidget cancelButton;
+    private Button doneButton;
+    private Button cancelButton;
 
     private int scrollOffset = 0;
     private int maxScroll = 0;
@@ -43,23 +41,23 @@ public class ConfigScreen extends Screen {
     private static final int ITEM_SPACING = 28;
 
     private String pendingField = null;
-    private ButtonWidget pendingButton = null;
+    private Button pendingButton = null;
 
     private int animationTicks = 0;
     private static final int ANIMATION_DURATION = 10;
 
     public ConfigScreen(Screen parent) {
-        super(Text.translatable("agstack.config.title"));
+        super(Component.translatable("agstack.config.title"));
         this.parent = parent;
         this.workingConfig = new ModConfig();
 
         ModConfig current = ModConfig.get();
         workingConfig.enabled = current.enabled;
-        workingConfig.maxSubItems = current.maxSubItems;
         workingConfig.autoPickupStack = current.autoPickupStack;
         workingConfig.expandKey = current.expandKey;
         workingConfig.expandBehavior = current.expandBehavior;
         workingConfig.deathDrop = current.deathDrop;
+        workingConfig.transferPriority = current.transferPriority;
         workingConfig.creativeAutoStack = current.creativeAutoStack;
         workingConfig.splitKey = current.splitKey;
         workingConfig.configKey = current.configKey;
@@ -74,83 +72,70 @@ public class ConfigScreen extends Screen {
         super.init();
         int centerX = width / 2;
 
-        enabledToggle = CyclingButtonWidget.onOffBuilder(workingConfig.enabled)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.enabled"));
+        enabledToggle = CycleButton.onOffBuilder(workingConfig.enabled)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.enabled"));
 
-        maxSubItemsField = new TextFieldWidget(textRenderer, 0, 0, 100, 20, Text.empty());
-        maxSubItemsField.setText(String.valueOf(workingConfig.maxSubItems));
-        maxSubItemsField.setTextPredicate(s -> {
-            if (s.isEmpty()) return true;
-            if (!s.matches("\\d+")) return false;
-            int val = Integer.parseInt(s);
-            return val >= 1 && val <= 64;
-        });
+        autoPickupToggle = CycleButton.onOffBuilder(workingConfig.autoPickupStack)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.auto_pickup"));
 
-        autoPickupToggle = CyclingButtonWidget.onOffBuilder(workingConfig.autoPickupStack)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.auto_pickup"));
+        allowWeaponToggle = CycleButton.onOffBuilder(workingConfig.allowWeaponDifferentMaterial)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.allow_weapon_diff"));
+        allowArmorToggle = CycleButton.onOffBuilder(workingConfig.allowArmorDifferentMaterial)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.allow_armor_diff"));
 
-        allowWeaponToggle = CyclingButtonWidget.onOffBuilder(workingConfig.allowWeaponDifferentMaterial)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.allow_weapon_diff"));
-        allowArmorToggle = CyclingButtonWidget.onOffBuilder(workingConfig.allowArmorDifferentMaterial)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.allow_armor_diff"));
+        expandBehaviorButton = CycleButton.<ModConfig.ExpandBehavior>builder(behavior ->
+                        Component.translatable("agstack.config.expand_behavior." + behavior.name().toLowerCase()))
+                .withValues(ModConfig.ExpandBehavior.values())
+                .withInitialValue(workingConfig.expandBehavior)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.expand_behavior"));
 
-        expandBehaviorButton = CyclingButtonWidget.<ModConfig.ExpandBehavior>builder(behavior ->
-                        Text.translatable("agstack.config.expand_behavior." + behavior.name().toLowerCase()))
-                .values(ModConfig.ExpandBehavior.values())
-                .initially(workingConfig.expandBehavior)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.expand_behavior"));
+        expandKeyButton = Button.builder(getKeyText(workingConfig.expandKey), btn -> startKeyCapture("expandKey", btn))
+                .bounds(0, 0, 120, 20).build();
 
-        expandKeyButton = ButtonWidget.builder(getKeyText(workingConfig.expandKey), btn -> startKeyCapture("expandKey", btn))
-                .dimensions(0, 0, 120, 20).build();
+        deathDropButton = CycleButton.<ModConfig.DeathDrop>builder(drop ->
+                        Component.translatable("agstack.config.death_drop." + drop.name().toLowerCase()))
+                .withValues(ModConfig.DeathDrop.values())
+                .withInitialValue(workingConfig.deathDrop)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.death_drop"));
 
-        deathDropButton = CyclingButtonWidget.<ModConfig.DeathDrop>builder(drop ->
-                        Text.translatable("agstack.config.death_drop." + drop.name().toLowerCase()))
-                .values(ModConfig.DeathDrop.values())
-                .initially(workingConfig.deathDrop)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.death_drop"));
+        creativeAutoToggle = CycleButton.onOffBuilder(workingConfig.creativeAutoStack)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.creative_auto"));
 
-        creativeAutoToggle = CyclingButtonWidget.onOffBuilder(workingConfig.creativeAutoStack)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.creative_auto"));
+        splitKeyButton = Button.builder(getKeyText(workingConfig.splitKey), btn -> startKeyCapture("splitKey", btn))
+                .bounds(0, 0, 120, 20).build();
 
-        splitKeyButton = ButtonWidget.builder(getKeyText(workingConfig.splitKey), btn -> startKeyCapture("splitKey", btn))
-                .dimensions(0, 0, 120, 20).build();
+        configKeyButton = Button.builder(getKeyText(workingConfig.configKey), btn -> startKeyCapture("configKey", btn))
+                .bounds(0, 0, 120, 20).build();
 
-        configKeyButton = ButtonWidget.builder(getKeyText(workingConfig.configKey), btn -> startKeyCapture("configKey", btn))
-                .dimensions(0, 0, 120, 20).build();
-
-        blacklistButton = ButtonWidget.builder(Text.translatable("agstack.config.blacklist"), btn -> {
-                    if (client != null) {
-                        hasChildScreen = true;
-                        client.setScreen(new BlacklistScreen(this));
+        blacklistButton = Button.builder(Component.translatable("agstack.config.blacklist"), btn -> {
+                    if (minecraft != null) {
+                        minecraft.setScreen(new BlacklistScreen(this));
                     }
                 })
-                .dimensions(0, 0, 200, 20).build();
+                .bounds(0, 0, 200, 20).build();
 
         // 垃圾桶控件
-        trashEnabledToggle = CyclingButtonWidget.onOffBuilder(workingConfig.trashEnabled)
-                .build(0, 0, 200, 20, Text.translatable("agstack.config.trash_enabled"));
-        trashRetentionField = new TextFieldWidget(textRenderer, 0, 0, 100, 20, Text.empty());
-        trashRetentionField.setText(String.valueOf(workingConfig.trashRetentionSeconds));
-        trashRetentionField.setTextPredicate(s -> {
+        trashEnabledToggle = CycleButton.onOffBuilder(workingConfig.trashEnabled)
+                .create(0, 0, 200, 20, Component.translatable("agstack.config.trash_enabled"));
+        trashRetentionField = new EditBox(font, 0, 0, 100, 20, Component.empty());
+        trashRetentionField.setMaxLength(3);
+        trashRetentionField.setValue(String.valueOf(workingConfig.trashRetentionSeconds));
+        trashRetentionField.setFilter(s -> {
             if (s.isEmpty()) return true;
             if (!s.matches("\\d+")) return false;
             int val = Integer.parseInt(s);
-            return val >= 5 && val <= 120;
+            return val <= 120;
         });
 
         int doneX = width - 110;
         int cancelX = width - 110;
         int btnY = height - BOTTOM_BUTTONS_PADDING - 25;
-        doneButton = ButtonWidget.builder(Text.translatable("gui.done"), button -> saveAndClose())
-                .dimensions(doneX, btnY, 100, 20).build();
-        cancelButton = ButtonWidget.builder(Text.translatable("gui.cancel"), button -> close())
-                .dimensions(cancelX, btnY + 25, 100, 20).build();
+        doneButton = Button.builder(Component.translatable("gui.done"), button -> saveAndClose())
+                .bounds(doneX, btnY, 100, 20).build();
+        cancelButton = Button.builder(Component.translatable("gui.cancel"), button -> onClose())
+                .bounds(cancelX, btnY + 25, 100, 20).build();
 
         updateMaxScroll();
-    }
-
-    public void resetChildScreenFlag() {
-        this.hasChildScreen = false;
     }
 
     private void updateMaxScroll() {
@@ -160,15 +145,15 @@ public class ConfigScreen extends Screen {
         maxScroll = Math.max(0, totalHeight - availableHeight);
     }
 
-    private void startKeyCapture(String fieldName, ButtonWidget button) {
+    private void startKeyCapture(String fieldName, Button button) {
         pendingField = fieldName;
         pendingButton = button;
-        button.setMessage(Text.literal("..."));
+        button.setMessage(Component.literal("..."));
     }
 
-    private Text getKeyText(String keyTranslation) {
+    private Component getKeyText(String keyTranslation) {
         String keyName = keyTranslation.replace("key.keyboard.", "").replace(".", " ");
-        return Text.literal(keyName.toUpperCase());
+        return Component.literal(keyName.toUpperCase());
     }
 
     @Override
@@ -199,20 +184,20 @@ public class ConfigScreen extends Screen {
             scrollOffset = Math.min(maxScroll, scrollOffset + 15);
             return true;
         }
-        if (maxSubItemsField.isFocused() || trashRetentionField.isFocused()) {
-            if (maxSubItemsField.isFocused() && maxSubItemsField.keyPressed(keyCode, scanCode, modifiers)) {
-                return true;
-            }
-            if (trashRetentionField.isFocused() && trashRetentionField.keyPressed(keyCode, scanCode, modifiers)) {
-                return true;
-            }
-        }
+        if (trashRetentionField.isFocused() && trashRetentionField.keyPressed(keyCode, scanCode, modifiers)) return true;
         return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char character, int modifiers) {
+        if (trashRetentionField.isFocused()) return trashRetentionField.charTyped(character, modifiers);
+        return super.charTyped(character, modifiers);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
         if (verticalAmount != 0) {
+            trashRetentionField.setFocused(false);
             scrollOffset -= (int) (verticalAmount * 15);
             scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset));
             return true;
@@ -221,31 +206,17 @@ public class ConfigScreen extends Screen {
     }
 
     private String getKeyNameFromCode(int keyCode, int scanCode) {
-        String keyName = GLFW.glfwGetKeyName(keyCode, scanCode);
-        if (keyName != null) {
-            return "key.keyboard." + keyName.toLowerCase();
-        }
-        return switch (keyCode) {
-            case GLFW.GLFW_KEY_LEFT_CONTROL -> "key.keyboard.left.ctrl";
-            case GLFW.GLFW_KEY_RIGHT_CONTROL -> "key.keyboard.right.ctrl";
-            case GLFW.GLFW_KEY_LEFT_ALT -> "key.keyboard.left.alt";
-            case GLFW.GLFW_KEY_RIGHT_ALT -> "key.keyboard.right.alt";
-            case GLFW.GLFW_KEY_LEFT_SHIFT -> "key.keyboard.left.shift";
-            case GLFW.GLFW_KEY_RIGHT_SHIFT -> "key.keyboard.right.shift";
-            default -> null;
-        };
+        return com.mojang.blaze3d.platform.InputConstants.getKey(keyCode, scanCode).getName();
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        if (!hasChildScreen && parent != null) {
-            parent.render(context, 0, 0, delta);
-        }
+    public void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
+        renderBackground(context, mouseX, mouseY, delta);
 
         float alpha = Math.min(1.0f, animationTicks / (float) ANIMATION_DURATION);
         int bgColor = (int) (0x88 * alpha) << 24;
         context.fill(0, 0, width, height, bgColor);
-        context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 20, 0xFFFFFF);
+        context.drawCenteredString(font, title, width / 2, 20, 0xFFFFFF);
 
         int centerX = width / 2;
         int currentY = CONTENT_START_Y - scrollOffset;
@@ -259,10 +230,7 @@ public class ConfigScreen extends Screen {
         enabledToggle.render(context, mouseX, mouseY, delta);
         currentY += ITEM_SPACING;
 
-        maxSubItemsField.setX(centerX);
-        maxSubItemsField.setY(currentY);
-        maxSubItemsField.render(context, mouseX, mouseY, delta);
-        context.drawText(textRenderer, Text.translatable("agstack.config.max_sub_items"), centerX - 100, currentY + 5, 0xFFFFFF, true);
+        context.drawString(font, Component.translatable("agstack.config.max_sub_items"), centerX - 100, currentY + 5, 0xFFFFFF, true);
         currentY += ITEM_SPACING;
 
         autoPickupToggle.setX(centerX - 100);
@@ -285,7 +253,7 @@ public class ConfigScreen extends Screen {
         expandBehaviorButton.render(context, mouseX, mouseY, delta);
         currentY += ITEM_SPACING;
 
-        context.drawText(textRenderer, Text.translatable("agstack.config.expand_key_label"), centerX - 100, currentY + 5, 0xFFFFFF, true);
+        context.drawString(font, Component.translatable("agstack.config.expand_key_label"), centerX - 100, currentY + 5, 0xFFFFFF, true);
         expandKeyButton.setX(centerX + 30);
         expandKeyButton.setY(currentY);
         expandKeyButton.render(context, mouseX, mouseY, delta);
@@ -301,13 +269,13 @@ public class ConfigScreen extends Screen {
         creativeAutoToggle.render(context, mouseX, mouseY, delta);
         currentY += ITEM_SPACING;
 
-        context.drawText(textRenderer, Text.translatable("agstack.config.split_key_label"), centerX - 100, currentY + 5, 0xFFFFFF, true);
+        context.drawString(font, Component.translatable("agstack.config.split_key_label"), centerX - 100, currentY + 5, 0xFFFFFF, true);
         splitKeyButton.setX(centerX + 30);
         splitKeyButton.setY(currentY);
         splitKeyButton.render(context, mouseX, mouseY, delta);
         currentY += ITEM_SPACING;
 
-        context.drawText(textRenderer, Text.translatable("agstack.config.config_key_label"), centerX - 100, currentY + 5, 0xFFFFFF, true);
+        context.drawString(font, Component.translatable("agstack.config.config_key_label"), centerX - 100, currentY + 5, 0xFFFFFF, true);
         configKeyButton.setX(centerX + 30);
         configKeyButton.setY(currentY);
         configKeyButton.render(context, mouseX, mouseY, delta);
@@ -327,7 +295,7 @@ public class ConfigScreen extends Screen {
         trashRetentionField.setX(centerX);
         trashRetentionField.setY(currentY);
         trashRetentionField.render(context, mouseX, mouseY, delta);
-        context.drawText(textRenderer, Text.translatable("agstack.config.trash_retention"), centerX - 100, currentY + 5, 0xFFFFFF, true);
+        context.drawString(font, Component.translatable("agstack.config.trash_retention"), centerX - 100, currentY + 5, 0xFFFFFF, true);
         currentY += ITEM_SPACING;
 
         context.disableScissor();
@@ -352,10 +320,9 @@ public class ConfigScreen extends Screen {
             cancelButton.mouseClicked(mouseX, mouseY, button);
             return true;
         }
-        if (maxSubItemsField.isMouseOver(mouseX, mouseY)) {
-            maxSubItemsField.mouseClicked(mouseX, mouseY, button);
-            return true;
-        }
+        boolean visible = mouseY >= CONTENT_START_Y - 5 && mouseY < height - 60;
+        trashRetentionField.setFocused(visible && trashRetentionField.isMouseOver(mouseX, mouseY));
+        if (!visible) return true;
         if (trashRetentionField.isMouseOver(mouseX, mouseY)) {
             trashRetentionField.mouseClicked(mouseX, mouseY, button);
             return true;
@@ -422,35 +389,28 @@ public class ConfigScreen extends Screen {
         workingConfig.trashEnabled = trashEnabledToggle.getValue();
 
         try {
-            int val = Integer.parseInt(maxSubItemsField.getText());
-            if (val >= 1 && val <= 64) workingConfig.maxSubItems = val;
-        } catch (NumberFormatException ignored) {}
-
-        try {
-            int seconds = Integer.parseInt(trashRetentionField.getText());
+            int seconds = Integer.parseInt(trashRetentionField.getValue());
             if (seconds >= 5 && seconds <= 120) {
                 workingConfig.trashRetentionSeconds = seconds;
             }
         } catch (NumberFormatException ignored) {}
 
+        workingConfig.blacklistedItems = new java.util.HashSet<>(ModConfig.get().blacklistedItems);
         ModConfig.updateFrom(workingConfig);
-        if (client.getNetworkHandler() != null) {
-            ClientPlayNetworking.send(new ConfigSyncPayload(workingConfig));
+        if (minecraft.getConnection() != null) {
+            PacketDistributor.sendToServer(new ConfigSyncPayload(workingConfig));
         }
-        close();
+        onClose();
     }
 
     @Override
-    public void close() {
-        if (parent instanceof ConfigScreen) {
-            ((ConfigScreen) parent).resetChildScreenFlag();
-        }
-        client.setScreen(parent);
+    public void onClose() {
+        minecraft.setScreen(parent);
     }
 
     @Override
-    public void resize(MinecraftClient client, int width, int height) {
-        super.resize(client, width, height);
+    public void resize(Minecraft minecraft, int width, int height) {
+        super.resize(minecraft, width, height);
         int doneX = width - 110;
         int cancelX = width - 110;
         int btnY = height - BOTTOM_BUTTONS_PADDING - 25;

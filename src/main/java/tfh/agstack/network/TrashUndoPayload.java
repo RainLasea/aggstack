@@ -1,20 +1,20 @@
 package tfh.agstack.network;
 
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
-import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import tfh.agstack.Agstack;
 
-public record TrashUndoPayload(int syncId) implements CustomPayload {
-    public static final CustomPayload.Id<TrashUndoPayload> ID = new CustomPayload.Id<>(Agstack.id("trash_undo"));
-    public static final PacketCodec<RegistryByteBuf, TrashUndoPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.INTEGER, TrashUndoPayload::syncId,
+public record TrashUndoPayload(int syncId) implements CustomPacketPayload {
+    public static final CustomPacketPayload.Type<TrashUndoPayload> ID = new CustomPacketPayload.Type<>(Agstack.id("trash_undo"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, TrashUndoPayload> CODEC = StreamCodec.composite(
+            ByteBufCodecs.INT, TrashUndoPayload::syncId,
             TrashUndoPayload::new
     );
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

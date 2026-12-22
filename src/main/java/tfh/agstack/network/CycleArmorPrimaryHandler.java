@@ -1,16 +1,15 @@
 package tfh.agstack.network;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.entity.EquipmentSlot;
-import net.minecraft.item.ItemStack;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.server.level.ServerPlayer;
 import tfh.agstack.component.AggregatedStackComponent;
 import tfh.agstack.component.ModDataComponents;
 
-public class CycleArmorPrimaryHandler implements ServerPlayNetworking.PlayPayloadHandler<CycleArmorPrimaryPayload> {
-    @Override
-    public void receive(CycleArmorPrimaryPayload payload, ServerPlayNetworking.Context context) {
-        ServerPlayerEntity player = context.player();
+public class CycleArmorPrimaryHandler {
+    public static void handle(CycleArmorPrimaryPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) return;
         int direction = payload.direction();
 
         if (payload.armorSlot() == -1) {
@@ -31,24 +30,15 @@ public class CycleArmorPrimaryHandler implements ServerPlayNetworking.PlayPayloa
                 cycleArmorSlot(player, slot, direction);
             }
         }
-        player.currentScreenHandler.sendContentUpdates();
+        player.containerMenu.broadcastChanges();
     }
 
-    private void cycleArmorSlot(ServerPlayerEntity player, EquipmentSlot slot, int direction) {
-        ItemStack stack = player.getEquippedStack(slot);
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
+    private static void cycleArmorSlot(ServerPlayer player, EquipmentSlot slot, int direction) {
+        ItemStack stack = player.getItemBySlot(slot);
+        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK.get());
         if (comp == null || comp.isEmpty()) return;
 
-        int size = comp.subItems().size();
-        int newIndex = comp.primaryIndex() + direction;
-        if (newIndex < 0) newIndex += size;
-        if (newIndex >= size) newIndex %= size;
-
-        if (newIndex != comp.primaryIndex()) {
-            AggregatedStackComponent newComp = comp.withNewPrimary(newIndex);
-            // 使用静态工厂方法重建外层 ItemStack，确保 Item 类型与主物品一致
-            ItemStack newStack = AggregatedStackComponent.createAggregatedStack(newComp);
-            player.equipStack(slot, newStack);
-        }
+        ItemStack replacement = AggregatedStackComponent.createAggregatedStack(comp.cycle(direction));
+        if (replacement.canEquip(slot, player)) player.setItemSlot(slot, replacement);
     }
 }

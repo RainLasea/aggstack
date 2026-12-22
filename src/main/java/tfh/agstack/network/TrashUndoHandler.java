@@ -1,66 +1,53 @@
 package tfh.agstack.network;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.item.ItemStack;
-import net.minecraft.screen.ScreenHandler;
-import net.minecraft.screen.slot.Slot;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.server.level.ServerPlayer;
 import tfh.agstack.config.ModConfig;
 import tfh.agstack.trash.TrashManager;
 import tfh.agstack.trash.TrashRecord;
 
-public class TrashUndoHandler implements ServerPlayNetworking.PlayPayloadHandler<TrashUndoPayload> {
-    @Override
-    public void receive(TrashUndoPayload payload, ServerPlayNetworking.Context context) {
-        ServerPlayerEntity player = context.player();
+public class TrashUndoHandler {
+    public static void handle(TrashUndoPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer player) || player.isSpectator()) return;
         ModConfig config = ModConfig.get();
         if (!config.trashEnabled) return;
 
-        TrashRecord record = TrashManager.getRecord(player.getUuid());
+        TrashRecord record = TrashManager.getRecord(player.getUUID());
         if (record == null) return;
 
         // 检查是否超时
         if (record.isExpired(System.currentTimeMillis(), config.trashRetentionSeconds)) {
-            TrashManager.clearRecord(player.getUuid());
+            TrashManager.clearRecord(player.getUUID());
             return;
         }
 
-        ScreenHandler handler = player.currentScreenHandler;
+        AbstractContainerMenu handler = player.containerMenu;
+        if (handler.containerId != payload.syncId() || !handler.stillValid(player)) return;
         ItemStack itemToRestore = record.getItem();
 
         // 尝试恢复原槽位
         boolean restored = false;
-        if (handler.syncId == record.getSyncId()) {
+        if (handler.containerId == record.getSyncId()) {
             // 检查槽位是否有效
             int idx = record.getSlotIndex();
             if (idx >= 0 && idx < handler.slots.size()) {
                 Slot slot = handler.getSlot(idx);
-                if (slot != null && slot.getStack().isEmpty()) {
-                    slot.setStack(itemToRestore);
+                if (slot.getItem().isEmpty() && slot.mayPlace(itemToRestore) && slot.getMaxStackSize(itemToRestore) >= itemToRestore.getCount()) {
+                    slot.set(itemToRestore);
                     restored = true;
                 }
             }
         }
 
-        // 若原槽位不可用（被占用或容器已关闭），寻找空位或丢出
         if (!restored) {
-            // 先搜索当前容器（ScreenHandler）的所有槽位（包括玩家背包）
-            for (Slot slot : handler.slots) {
-                if (slot.getStack().isEmpty()) {
-                    slot.setStack(itemToRestore);
-                    restored = true;
-                    break;
-                }
-            }
-        }
-
-        if (!restored) {
-            // 容器全满，丢到玩家脚下
-            player.dropItem(itemToRestore, false);
+            player.getInventory().placeItemBackInInventory(itemToRestore);
         }
 
         // 清除记录（无论是否成功恢复，记录已使用）
-        TrashManager.clearRecord(player.getUuid());
-        handler.sendContentUpdates();
+        TrashManager.clearRecord(player.getUUID());
+        handler.broadcastChanges();
     }
 }

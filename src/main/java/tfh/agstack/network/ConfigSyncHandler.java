@@ -1,15 +1,14 @@
 package tfh.agstack.network;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.minecraft.server.level.ServerPlayer;
 import tfh.agstack.config.ModConfig;
 
-public class ConfigSyncHandler implements ServerPlayNetworking.PlayPayloadHandler<ConfigSyncPayload> {
-    @Override
-    public void receive(ConfigSyncPayload payload, ServerPlayNetworking.Context context) {
-        ServerPlayerEntity player = context.player();
+public class ConfigSyncHandler {
+    public static void handle(ConfigSyncPayload payload, IPayloadContext context) {
+        if (!(context.player() instanceof ServerPlayer player)) return;
         // 权限检查：只有 OP 可以修改服务端配置
-        if (player.hasPermissionLevel(2)) {
+        if (player.hasPermissions(2)) {
             ModConfig.updateFrom(payload.config());
         }
     }

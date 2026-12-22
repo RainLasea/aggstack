@@ -1,22 +1,20 @@
 package tfh.agstack.config;
 
-import net.minecraft.block.Block;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.CyclingButtonWidget;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.component.type.PotionContentsComponent;
-import net.minecraft.item.BlockItem;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.potion.Potion;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.entry.RegistryEntry;
-import net.minecraft.text.Text;
-import net.minecraft.util.Formatting;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.alchemy.Potion;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.ChatFormatting;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -29,12 +27,12 @@ public class BlacklistScreen extends Screen {
     private List<ItemStack> filteredItems;             // 最终显示（搜索过滤后）
     private int scrollOffset = 0;
     private int maxScroll = 0;
-    private TextFieldWidget searchBox;
-    private ButtonWidget doneButton;
-    private ButtonWidget cancelButton;
-    private CyclingButtonWidget<Category> categoryButton;
-    private ButtonWidget batchDisableButton;
-    private ButtonWidget batchEnableButton;
+    private EditBox searchBox;
+    private Button doneButton;
+    private Button cancelButton;
+    private CycleButton<Category> categoryButton;
+    private Button batchDisableButton;
+    private Button batchEnableButton;
 
     // 鼠标拖动切换状态
     private boolean isLeftMouseDown = false;
@@ -62,11 +60,11 @@ public class BlacklistScreen extends Screen {
 
         private final String name;
         Category(String name) { this.name = name; }
-        public Text getText() { return Text.literal(name); }
+        public Component getText() { return Component.literal(name); }
     }
 
     public BlacklistScreen(Screen parent) {
-        super(Text.translatable("agstack.blacklist.title"));
+        super(Component.translatable("agstack.blacklist.title"));
         this.parent = parent;
         this.workingBlacklist = new HashSet<>(ModConfig.get().blacklistedItems);
     }
@@ -77,48 +75,48 @@ public class BlacklistScreen extends Screen {
         buildAllItemVariants();
 
         // 初始化分类按钮（循环切换）
-        categoryButton = CyclingButtonWidget.<Category>builder(category -> category.getText())
-                .values(Category.values())
-                .initially(Category.ALL)
-                .build(0, 0, 100, 20, Text.literal("分类"), (button, category) -> {
+        categoryButton = CycleButton.<Category>builder(category -> category.getText())
+                .withValues(Category.values())
+                .withInitialValue(Category.ALL)
+                .create(0, 0, 100, 20, Component.literal("分类"), (button, category) -> {
                     onCategoryChanged(category);
                 });
 
         // 批量禁用按钮：将当前显示的所有物品加入黑名单
-        batchDisableButton = ButtonWidget.builder(Text.literal("全部禁用"), btn -> {
+        batchDisableButton = Button.builder(Component.literal("全部禁用"), btn -> {
             for (ItemStack stack : filteredItems) {
                 String key = ModConfig.getBlacklistKeyStatic(stack);
                 workingBlacklist.add(key);
             }
             // 刷新显示（不需要重建列表，只需要重绘）
-        }).dimensions(0, 0, 80, 20).build();
+        }).bounds(0, 0, 80, 20).build();
 
         // 批量启用按钮：将当前显示的所有物品移出黑名单
-        batchEnableButton = ButtonWidget.builder(Text.literal("全部启用"), btn -> {
+        batchEnableButton = Button.builder(Component.literal("全部启用"), btn -> {
             for (ItemStack stack : filteredItems) {
                 String key = ModConfig.getBlacklistKeyStatic(stack);
                 workingBlacklist.remove(key);
             }
-        }).dimensions(0, 0, 80, 20).build();
+        }).bounds(0, 0, 80, 20).build();
 
         // 搜索框
-        searchBox = new TextFieldWidget(textRenderer, width / 2 - 80, 20, 160, 16, Text.translatable("agstack.blacklist.search"));
+        searchBox = new EditBox(font, width / 2 - 80, 20, 160, 16, Component.translatable("agstack.blacklist.search"));
         searchBox.setMaxLength(50);
-        searchBox.setChangedListener(text -> filterItems());
+        searchBox.setResponder(text -> filterItems());
 
         // 完成/取消按钮
-        doneButton = ButtonWidget.builder(Text.translatable("gui.done"), btn -> saveAndClose())
-                .dimensions(width - 210, height - 28, 100, 20).build();
-        cancelButton = ButtonWidget.builder(Text.translatable("gui.cancel"), btn -> close())
-                .dimensions(width - 105, height - 28, 100, 20).build();
+        doneButton = Button.builder(Component.translatable("gui.done"), btn -> saveAndClose())
+                .bounds(width - 210, height - 28, 100, 20).build();
+        cancelButton = Button.builder(Component.translatable("gui.cancel"), btn -> onClose())
+                .bounds(width - 105, height - 28, 100, 20).build();
 
         // 添加控件
-        addDrawableChild(categoryButton);
-        addDrawableChild(batchDisableButton);
-        addDrawableChild(batchEnableButton);
-        addDrawableChild(searchBox);
-        addDrawableChild(doneButton);
-        addDrawableChild(cancelButton);
+        addRenderableWidget(categoryButton);
+        addRenderableWidget(batchDisableButton);
+        addRenderableWidget(batchEnableButton);
+        addRenderableWidget(searchBox);
+        addRenderableWidget(doneButton);
+        addRenderableWidget(cancelButton);
 
         // 初始分类
         onCategoryChanged(Category.ALL);
@@ -129,11 +127,8 @@ public class BlacklistScreen extends Screen {
         allItemVariants = new ArrayList<>();
 
         // 1. 药水变种（按效果细分）
-        for (Potion potion : Registries.POTION) {
-            Optional<RegistryEntry<Potion>> entryOptional = Optional.ofNullable(Registries.POTION.getEntry(potion));
-            if (!entryOptional.isPresent()) continue;
-            RegistryEntry<Potion> potionEntry = entryOptional.get();
-            PotionContentsComponent contents = PotionContentsComponent.DEFAULT.with(potionEntry);
+        for (Potion potion : BuiltInRegistries.POTION) {
+            PotionContents contents = new PotionContents(BuiltInRegistries.POTION.wrapAsHolder(potion));
 
             allItemVariants.add(createPotion(Items.POTION, contents));
             allItemVariants.add(createPotion(Items.SPLASH_POTION, contents));
@@ -141,7 +136,7 @@ public class BlacklistScreen extends Screen {
         }
 
         // 2. 其他普通物品（包括附魔书基类）
-        for (Item item : Registries.ITEM) {
+        for (Item item : BuiltInRegistries.ITEM) {
             if (item == Items.POTION || item == Items.SPLASH_POTION || item == Items.LINGERING_POTION) {
                 continue;
             }
@@ -152,9 +147,9 @@ public class BlacklistScreen extends Screen {
         }
     }
 
-    private ItemStack createPotion(Item item, PotionContentsComponent contents) {
+    private ItemStack createPotion(Item item, PotionContents contents) {
         ItemStack stack = new ItemStack(item);
-        stack.set(DataComponentTypes.POTION_CONTENTS, contents);
+        stack.set(DataComponents.POTION_CONTENTS, contents);
         return stack;
     }
 
@@ -172,13 +167,13 @@ public class BlacklistScreen extends Screen {
                 case ITEMS:
                     // 物品：非方块、非药水变种、非附魔书基类
                     if (!(stack.getItem() instanceof BlockItem) &&
-                            stack.get(DataComponentTypes.POTION_CONTENTS) == null &&
+                            stack.get(DataComponents.POTION_CONTENTS) == null &&
                             stack.getItem() != Items.ENCHANTED_BOOK) {
                         categoryFiltered.add(stack);
                     }
                     break;
                 case POTIONS:
-                    if (stack.get(DataComponentTypes.POTION_CONTENTS) != null) categoryFiltered.add(stack);
+                    if (stack.get(DataComponents.POTION_CONTENTS) != null) categoryFiltered.add(stack);
                     break;
                 case ENCHANTED_BOOKS:
                     if (stack.getItem() == Items.ENCHANTED_BOOK) categoryFiltered.add(stack);
@@ -190,13 +185,13 @@ public class BlacklistScreen extends Screen {
     }
 
     private void filterItems() {
-        String query = searchBox.getText().trim().toLowerCase();
+        String query = searchBox.getValue().trim().toLowerCase();
         if (query.isEmpty()) {
             filteredItems = new ArrayList<>(categoryFiltered);
         } else {
             filteredItems = categoryFiltered.stream()
-                    .filter(stack -> stack.getName().getString().toLowerCase().contains(query) ||
-                            Registries.ITEM.getId(stack.getItem()).toString().toLowerCase().contains(query))
+                    .filter(stack -> stack.getHoverName().getString().toLowerCase().contains(query) ||
+                            BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().toLowerCase().contains(query))
                     .collect(Collectors.toList());
         }
         scrollOffset = 0;
@@ -214,31 +209,26 @@ public class BlacklistScreen extends Screen {
         int gridStartX = (width - gridWidth) / 2;
         int gridStartY = HEADER_HEIGHT;
 
-        if (mouseY >= gridStartY && mouseY <= gridStartY + ROWS * CELL_SPACING) {
-            int col = (int) ((mouseX - gridStartX) / CELL_SPACING);
-            int row = (int) ((mouseY - gridStartY) / CELL_SPACING);
-            if (col >= 0 && col < COLUMNS && row >= 0 && row < ROWS) {
-                int index = (scrollOffset + row) * COLUMNS + col;
-                if (index >= 0 && index < filteredItems.size()) {
-                    return index;
-                }
-            }
-        }
-        return -1;
+        double dx = mouseX - gridStartX;
+        double dy = mouseY - gridStartY;
+        if (dx < 0 || dx >= gridWidth || dy < 0 || dy >= ROWS * CELL_SPACING
+                || dx % CELL_SPACING >= SLOT_SIZE || dy % CELL_SPACING >= SLOT_SIZE) return -1;
+        int index = (scrollOffset + (int) dy / CELL_SPACING) * COLUMNS + (int) dx / CELL_SPACING;
+        return index < filteredItems.size() ? index : -1;
     }
 
     @Override
-    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+    public void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
         renderBackground(context, mouseX, mouseY, delta);
-        context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 5, 0xFFFFFF);
+        context.drawCenteredString(font, title, width / 2, 5, 0xFFFFFF);
 
         // 布局控件位置
         int centerX = width / 2;
-        categoryButton.setX(centerX - 200);
+        categoryButton.setX(centerX - 135);
         categoryButton.setY(25);
-        batchDisableButton.setX(centerX - 100);
+        batchDisableButton.setX(centerX - 30);
         batchDisableButton.setY(25);
-        batchEnableButton.setX(centerX - 10);
+        batchEnableButton.setX(centerX + 55);
         batchEnableButton.setY(25);
         searchBox.setX(centerX - 80);
         searchBox.setY(45);
@@ -262,32 +252,14 @@ public class BlacklistScreen extends Screen {
             int y = gridStartY + row * CELL_SPACING;
 
             context.fill(x, y, x + SLOT_SIZE, y + SLOT_SIZE, SLOT_BG_COLOR);
-            context.drawItem(stack, x, y);
+            context.renderItem(stack, x, y);
 
             String key = ModConfig.getBlacklistKeyStatic(stack);
             if (workingBlacklist.contains(key)) {
                 context.fill(x, y, x + SLOT_SIZE, y + SLOT_SIZE, BLACKLIST_OVERLAY);
-                context.drawText(textRenderer, "✖", x + 2, y + 2, 0xFFFF5555, false);
+                context.drawString(font, "✖", x + 2, y + 2, 0xFFFF5555, false);
             }
 
-            if (!isLeftMouseDown && mouseX >= x && mouseX <= x + SLOT_SIZE && mouseY >= y && mouseY <= y + SLOT_SIZE) {
-                List<Text> tooltip = new ArrayList<>();
-                tooltip.add(stack.getName().copy());
-                tooltip.add(Text.literal(Registries.ITEM.getId(stack.getItem()).toString()).formatted(Formatting.GRAY));
-
-                var potionContents = stack.get(DataComponentTypes.POTION_CONTENTS);
-                if (potionContents != null && potionContents.potion().isPresent()) {
-                    String potionId = potionContents.potion().get().getKey().map(k -> k.getValue().toString()).orElse("unknown");
-                    tooltip.add(Text.literal("Potion: " + potionId).formatted(Formatting.AQUA));
-                }
-
-                if (workingBlacklist.contains(key)) {
-                    tooltip.add(Text.translatable("agstack.blacklist.blacklisted").formatted(Formatting.RED));
-                } else {
-                    tooltip.add(Text.translatable("agstack.blacklist.click_to_toggle").formatted(Formatting.GRAY));
-                }
-                context.drawTooltip(textRenderer, tooltip, mouseX, mouseY);
-            }
         }
 
         context.disableScissor();
@@ -316,20 +288,31 @@ public class BlacklistScreen extends Screen {
         searchBox.render(context, mouseX, mouseY, delta);
         doneButton.render(context, mouseX, mouseY, delta);
         cancelButton.render(context, mouseX, mouseY, delta);
+
+        // 列表的裁剪范围不应限制提示框。
+        int hovered = getSlotIndexAt(mouseX, mouseY);
+        if (!isLeftMouseDown && hovered >= 0) {
+            ItemStack stack = filteredItems.get(hovered);
+            List<Component> lines = new ArrayList<>(Screen.getTooltipFromItem(minecraft, stack));
+            boolean blocked = workingBlacklist.contains(ModConfig.getBlacklistKeyStatic(stack));
+            lines.add(Component.translatable(blocked ? "agstack.blacklist.blacklisted" : "agstack.blacklist.click_to_toggle")
+                    .withStyle(blocked ? ChatFormatting.RED : ChatFormatting.GRAY));
+            context.renderTooltip(font, lines, stack.getTooltipImage(), stack, mouseX, mouseY);
+        }
     }
 
     @Override
-    public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+    public void renderBackground(GuiGraphics context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, width, height, BACKGROUND_DARKEN);
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button == 0) {
-            isLeftMouseDown = true;
-            toggledIndices.clear();
             int index = getSlotIndexAt(mouseX, mouseY);
             if (index != -1) {
+                isLeftMouseDown = true;
+                toggledIndices.clear();
                 toggleBlacklist(filteredItems.get(index));
                 toggledIndices.add(index);
                 return true;
@@ -375,11 +358,11 @@ public class BlacklistScreen extends Screen {
 
     private void saveAndClose() {
         ModConfig.get().setBlacklist(workingBlacklist);
-        close();
+        onClose();
     }
 
     @Override
-    public void close() {
-        client.setScreen(parent);
+    public void onClose() {
+        minecraft.setScreen(parent);
     }
 }

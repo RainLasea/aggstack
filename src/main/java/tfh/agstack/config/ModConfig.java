@@ -2,14 +2,14 @@ package tfh.agstack.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.component.ComponentMap;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.registry.Registries;
+import net.neoforged.fml.loading.FMLPaths;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.core.registries.BuiltInRegistries;
 import tfh.agstack.Agstack;
 
 import java.io.*;
@@ -19,7 +19,6 @@ import java.util.Set;
 
 public class ModConfig {
     public boolean enabled = true;
-    public int maxSubItems = 64;
     public boolean autoPickupStack = true;
     public String expandKey = "key.keyboard.left.alt";
     public ExpandBehavior expandBehavior = ExpandBehavior.HOLD;
@@ -41,21 +40,21 @@ public class ModConfig {
     public enum TransferPriority { PRIMARY_FIRST, FIFO }
     public enum DeathDrop { SPLIT, KEEP_ALL }
 
-    public static final PacketCodec<RegistryByteBuf, ModConfig> PACKET_CODEC =
-            PacketCodec.of((value, buf) -> {
+    public static final StreamCodec<RegistryFriendlyByteBuf, ModConfig> PACKET_CODEC =
+            StreamCodec.of((buf, value) -> {
                 buf.writeBoolean(value.enabled);
-                buf.writeInt(value.maxSubItems);
+                buf.writeInt(64); // 保留旧版配置包的字段位置。
                 buf.writeBoolean(value.autoPickupStack);
-                buf.writeString(value.expandKey);
-                buf.writeEnumConstant(value.expandBehavior);
-                buf.writeEnumConstant(value.transferPriority);
-                buf.writeEnumConstant(value.deathDrop);
+                buf.writeUtf(value.expandKey);
+                buf.writeEnum(value.expandBehavior);
+                buf.writeEnum(value.transferPriority);
+                buf.writeEnum(value.deathDrop);
                 buf.writeBoolean(value.creativeAutoStack);
-                buf.writeString(value.splitKey);
-                buf.writeString(value.configKey);
+                buf.writeUtf(value.splitKey);
+                buf.writeUtf(value.configKey);
                 buf.writeInt(value.blacklistedItems.size());
                 for (String id : value.blacklistedItems) {
-                    buf.writeString(id);
+                    buf.writeUtf(id);
                 }
                 buf.writeBoolean(value.allowWeaponDifferentMaterial);
                 buf.writeBoolean(value.allowArmorDifferentMaterial);
@@ -65,19 +64,19 @@ public class ModConfig {
             }, buf -> {
                 ModConfig config = new ModConfig();
                 config.enabled = buf.readBoolean();
-                config.maxSubItems = buf.readInt();
+                buf.readInt(); // 旧容量设置不再生效。
                 config.autoPickupStack = buf.readBoolean();
-                config.expandKey = buf.readString();
-                config.expandBehavior = buf.readEnumConstant(ExpandBehavior.class);
-                config.transferPriority = buf.readEnumConstant(TransferPriority.class);
-                config.deathDrop = buf.readEnumConstant(DeathDrop.class);
+                config.expandKey = buf.readUtf();
+                config.expandBehavior = buf.readEnum(ExpandBehavior.class);
+                config.transferPriority = buf.readEnum(TransferPriority.class);
+                config.deathDrop = buf.readEnum(DeathDrop.class);
                 config.creativeAutoStack = buf.readBoolean();
-                config.splitKey = buf.readString();
-                config.configKey = buf.readString();
+                config.splitKey = buf.readUtf();
+                config.configKey = buf.readUtf();
                 int size = buf.readInt();
                 Set<String> blacklist = new HashSet<>();
                 for (int i = 0; i < size; i++) {
-                    blacklist.add(buf.readString());
+                    blacklist.add(buf.readUtf());
                 }
                 config.blacklistedItems = blacklist;
                 config.allowWeaponDifferentMaterial = buf.readBoolean();
@@ -88,7 +87,7 @@ public class ModConfig {
                 return config;
             });
 
-    private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("agstack.json");
+    private static final Path CONFIG_PATH = FMLPaths.CONFIGDIR.get().resolve("agstack.json");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static ModConfig INSTANCE = new ModConfig();
 
@@ -97,9 +96,10 @@ public class ModConfig {
     public static void load() {
         if (CONFIG_PATH.toFile().exists()) {
             try (Reader reader = new FileReader(CONFIG_PATH.toFile())) {
-                INSTANCE = GSON.fromJson(reader, ModConfig.class);
+                ModConfig loaded = GSON.fromJson(reader, ModConfig.class);
+                if (loaded != null) INSTANCE = loaded.validate();
                 Agstack.LOGGER.info("Config loaded");
-            } catch (IOException e) {
+            } catch (IOException | com.google.gson.JsonParseException e) {
                 Agstack.LOGGER.error("Failed to load config", e);
             }
         } else {
@@ -115,8 +115,15 @@ public class ModConfig {
         }
     }
 
+    private ModConfig validate() {
+        trashRetentionSeconds = Math.clamp(trashRetentionSeconds, 5, 120);
+        if (blacklistedItems == null) blacklistedItems = new HashSet<>();
+        if (expandBehavior == null) expandBehavior = ExpandBehavior.HOLD;
+        return this;
+    }
+
     public static void updateFrom(ModConfig newConfig) {
-        INSTANCE = newConfig;
+        INSTANCE = newConfig.validate();
         save();
     }
 
@@ -127,11 +134,11 @@ public class ModConfig {
     }
 
     public boolean isBlacklisted(Item item) {
-        return blacklistedItems.contains(Registries.ITEM.getId(item).toString());
+        return blacklistedItems.contains(BuiltInRegistries.ITEM.getKey(item).toString());
     }
 
     private String getBlacklistKey(ItemStack stack) {
-        String itemId = Registries.ITEM.getId(stack.getItem()).toString();
+        String itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
         String sig = getComponentSignature(stack);
         if (sig.isEmpty()) return itemId;
         return itemId + "#" + sig;
@@ -142,19 +149,19 @@ public class ModConfig {
     }
 
     private String getComponentSignature(ItemStack stack) {
-        ComponentMap components = stack.getComponents();
+        DataComponentMap components = stack.getComponents();
         if (components.isEmpty()) return "";
 
         StringBuilder sig = new StringBuilder();
-        var potionContents = components.get(DataComponentTypes.POTION_CONTENTS);
+        var potionContents = components.get(DataComponents.POTION_CONTENTS);
         if (potionContents != null) {
             sig.append("potion:").append(potionContents.toString()).append(";");
         }
-        var enchantments = components.get(DataComponentTypes.ENCHANTMENTS);
+        var enchantments = components.get(DataComponents.ENCHANTMENTS);
         if (enchantments != null) {
             sig.append("ench:").append(enchantments.toString()).append(";");
         }
-        var customName = components.get(DataComponentTypes.CUSTOM_NAME);
+        var customName = components.get(DataComponents.CUSTOM_NAME);
         if (customName != null) {
             sig.append("name:").append(customName.getString()).append(";");
         }

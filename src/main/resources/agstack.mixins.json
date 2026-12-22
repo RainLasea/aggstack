@@ -1,17 +1,18 @@
 {
 	"required": true,
+	"minVersion": "0.8",
 	"package": "tfh.agstack.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
+		"BundleContentsMixin",
 		"ScreenHandlerMixin",
 		"ItemStackMixin",
 		"PlayerEntityMixin",
-		"InventoryMixin",
-		"HandledScreenAccessor"
+		"InventoryMixin"
 	],
 	"client": [
 		"HandledScreenMixin",
-		"InGameHudMixin",
+		"GuiGraphicsMixin",
 		"MouseMixin"
 	],
 	"injectors": {

@@ -2,12 +2,13 @@ package tfh.agstack.component;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import net.minecraft.component.ComponentType;
-import net.minecraft.item.ItemStack;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
-import net.minecraft.util.dynamic.Codecs;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.component.PatchedDataComponentMap;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.util.ExtraCodecs;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,15 +18,15 @@ public record AggregatedStackComponent(List<ItemStack> subItems, int primaryInde
     public static final Codec<AggregatedStackComponent> CODEC = RecordCodecBuilder.create(instance ->
             instance.group(
                     Codec.list(ItemStack.CODEC).fieldOf("subItems").forGetter(AggregatedStackComponent::subItems),
-                    Codecs.NONNEGATIVE_INT.fieldOf("primaryIndex").forGetter(AggregatedStackComponent::primaryIndex)
+                    ExtraCodecs.NON_NEGATIVE_INT.fieldOf("primaryIndex").forGetter(AggregatedStackComponent::primaryIndex)
             ).apply(instance, AggregatedStackComponent::new)
     );
 
-    public static final PacketCodec<RegistryByteBuf, AggregatedStackComponent> PACKET_CODEC =
-            PacketCodec.tuple(
-                    PacketCodecs.collection(ArrayList::new, ItemStack.PACKET_CODEC),
+    public static final StreamCodec<RegistryFriendlyByteBuf, AggregatedStackComponent> PACKET_CODEC =
+            StreamCodec.composite(
+                    ByteBufCodecs.collection(ArrayList::new, ItemStack.STREAM_CODEC),
                     AggregatedStackComponent::subItems,
-                    PacketCodecs.INTEGER,
+                    ByteBufCodecs.INT,
                     AggregatedStackComponent::primaryIndex,
                     AggregatedStackComponent::new
             );
@@ -37,8 +38,24 @@ public record AggregatedStackComponent(List<ItemStack> subItems, int primaryInde
         return ItemStack.EMPTY;
     }
 
+    // 容量和角标按件数计算，面板布局与顶层索引用 getSubItemCount()。
     public int totalCount() {
-        return subItems.size();
+        int count = 0;
+        for (ItemStack sub : subItems) count += sub.getCount();
+        return count;
+    }
+
+    // 外层为了防止原版合并两个容器而固定为 1，容量只能从真实物品读取。
+    public int capacity() {
+        if (isEmpty()) return 0;
+        int limit = Integer.MAX_VALUE;
+        for (ItemStack sub : subItems) limit = Math.min(limit, sub.getMaxStackSize());
+        return limit;
+    }
+
+    public static AggregatedStackComponent contents(ItemStack stack) {
+        var comp = stack.get(ModDataComponents.AGGREGATED_STACK.get());
+        return comp != null ? comp : new AggregatedStackComponent(List.of(stack.copy()), 0);
     }
 
     public boolean isEmpty() {
@@ -50,6 +67,10 @@ public record AggregatedStackComponent(List<ItemStack> subItems, int primaryInde
             return this;
         }
         return new AggregatedStackComponent(subItems, newIndex);
+    }
+
+    public AggregatedStackComponent cycle(int direction) {
+        return isEmpty() ? this : withNewPrimary(Math.floorMod(primaryIndex + Integer.signum(direction), getSubItemCount()));
     }
 
     public ItemStack tryConvertToNormal() {
@@ -64,10 +85,54 @@ public record AggregatedStackComponent(List<ItemStack> subItems, int primaryInde
     }
 
     public AggregatedStackComponent addSubItem(ItemStack item) {
-        List<ItemStack> newList = new ArrayList<>(subItems);
-        newList.add(item.copy());
-        int newPrimary = subItems.isEmpty() ? 0 : primaryIndex;
-        return new AggregatedStackComponent(newList, newPrimary);
+        if (item.isEmpty() || item.has(ModDataComponents.AGGREGATED_STACK.get())) return this;
+        int limit = isEmpty() ? item.getMaxStackSize() : Math.min(capacity(), item.getMaxStackSize());
+        if (item.getCount() > limit - totalCount()) return this;
+        List<ItemStack> result = new ArrayList<>(subItems);
+        append(result, item);
+        return new AggregatedStackComponent(result, subItems.isEmpty() ? 0 : primaryIndex);
+    }
+
+    private static void append(List<ItemStack> result, ItemStack item) {
+        int left = item.getCount();
+        for (int i = 0; i < result.size() && left > 0; i++) {
+            ItemStack current = result.get(i);
+            if (!ItemStack.isSameItemSameComponents(current, item)) continue;
+            int moved = Math.min(left, current.getMaxStackSize() - current.getCount());
+            if (moved <= 0) continue;
+            result.set(i, current.copyWithCount(current.getCount() + moved));
+            left -= moved;
+        }
+        if (left > 0) result.add(item.copyWithCount(left));
+    }
+
+    // 先保留顶层物品，再依原顺序分配其余物品。拆分期间不修改存档读出的原栈。
+    public List<ItemStack> splitToLimit() {
+        List<ItemStack> stacks = new ArrayList<>();
+        List<ItemStack> batch = new ArrayList<>();
+        int count = 0;
+        int limit = Integer.MAX_VALUE;
+        for (int i = -1; i < subItems.size(); i++) {
+            if (i == primaryIndex) continue;
+            ItemStack item = i < 0 ? getPrimary() : subItems.get(i);
+            int left = item.getCount();
+            int itemLimit = Math.max(1, item.getMaxStackSize());
+            while (left > 0) {
+                if (count >= Math.min(limit, itemLimit)) {
+                    stacks.add(createAggregatedStack(new AggregatedStackComponent(List.copyOf(batch), 0)));
+                    batch.clear();
+                    count = 0;
+                    limit = Integer.MAX_VALUE;
+                }
+                limit = Math.min(limit, itemLimit);
+                int moved = Math.min(left, limit - count);
+                append(batch, item.copyWithCount(moved));
+                count += moved;
+                left -= moved;
+            }
+        }
+        if (!batch.isEmpty()) stacks.add(createAggregatedStack(new AggregatedStackComponent(List.copyOf(batch), 0)));
+        return stacks;
     }
 
     public AggregatedStackComponent removeSubItem(int index) {
@@ -79,13 +144,7 @@ public record AggregatedStackComponent(List<ItemStack> subItems, int primaryInde
         if (newList.isEmpty()) {
             return null;
         }
-        int newPrimary = primaryIndex;
-        if (newPrimary >= newList.size()) {
-            newPrimary = newList.size() - 1;
-        }
-        if (index < primaryIndex) {
-            newPrimary--;
-        }
+        int newPrimary = index < primaryIndex ? primaryIndex - 1 : Math.min(primaryIndex, newList.size() - 1);
         return new AggregatedStackComponent(newList, newPrimary);
     }
 
@@ -117,33 +176,34 @@ public record AggregatedStackComponent(List<ItemStack> subItems, int primaryInde
         return java.util.Collections.unmodifiableList(subItems);
     }
 
-    /**
-     * 将主物品的所有组件（药水效果、附魔等）复制到外层聚合栈，
-     * 但保留聚合栈自己的 AGGREGATED_STACK 组件。
-     * 注意：此方法不会改变外层 ItemStack 的 Item 类型。
-     */
+    // 仅用于原地更新同类型的外层物品。跨材质切换须由槽位替换整个物品栈。
     public void applyToItemStack(ItemStack outer) {
-        if (subItems.isEmpty()) return;
+        if (isEmpty()) {
+            outer.setCount(0);
+            return;
+        }
         ItemStack primary = getPrimary();
-        // 保存自己的组件
-        AggregatedStackComponent selfComp = outer.get(ModDataComponents.AGGREGATED_STACK);
-        // 复制主物品的所有组件到外层
-        outer.applyComponentsFrom(primary.getComponents());
-        // 恢复自己的组件
-        if (selfComp != null) {
-            outer.set(ModDataComponents.AGGREGATED_STACK, selfComp);
+        if (outer.getComponents() instanceof PatchedDataComponentMap components) {
+            components.restorePatch(primary.getComponentsPatch());
+        } else {
+            outer.remove(ModDataComponents.AGGREGATED_STACK.get());
+            outer.applyComponents(primary.getComponents());
+        }
+        if (shouldConvertToNormal()) {
+            outer.setCount(primary.getCount());
+        } else {
+            outer.setCount(1);
+            outer.set(DataComponents.MAX_STACK_SIZE, 1);
+            outer.set(ModDataComponents.AGGREGATED_STACK.get(), this);
         }
     }
 
-    /**
-     * 根据聚合组件创建一个新的外层 ItemStack，其 Item 类型与主物品一致。
-     */
     public static ItemStack createAggregatedStack(AggregatedStackComponent comp) {
         if (comp == null || comp.isEmpty()) return ItemStack.EMPTY;
-        ItemStack primary = comp.getPrimary();
-        ItemStack stack = new ItemStack(primary.getItem());
-        stack.set(ModDataComponents.AGGREGATED_STACK, comp);
-        comp.applyToItemStack(stack);
+        if (comp.shouldConvertToNormal()) return comp.getPrimary().copy();
+        ItemStack stack = comp.getPrimary().copyWithCount(1);
+        stack.set(DataComponents.MAX_STACK_SIZE, 1);
+        stack.set(ModDataComponents.AGGREGATED_STACK.get(), comp);
         return stack;
     }
 }

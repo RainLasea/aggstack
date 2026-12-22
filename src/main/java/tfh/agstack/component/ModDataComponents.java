@@ -1,20 +1,17 @@
 package tfh.agstack.component;
 
-import net.minecraft.component.ComponentType;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.Registry;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.Registries;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
 import tfh.agstack.Agstack;
 
 public class ModDataComponents {
-    public static final ComponentType<AggregatedStackComponent> AGGREGATED_STACK =
-            ComponentType.<AggregatedStackComponent>builder()
-                    .codec(AggregatedStackComponent.CODEC)
-                    .packetCodec(AggregatedStackComponent.PACKET_CODEC)
-                    .build();  // 移除 .syncToClient()
+    public static final DeferredRegister.DataComponents TYPES =
+            DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, Agstack.MOD_ID);
 
-    public static void register() {
-        Registry.register(Registries.DATA_COMPONENT_TYPE,
-                Agstack.id("aggregated_data"),
-                AGGREGATED_STACK);
-    }
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<AggregatedStackComponent>> AGGREGATED_STACK =
+            TYPES.registerComponentType("aggregated_data", builder -> builder
+                    .persistent(AggregatedStackComponent.CODEC)
+                    .networkSynchronized(AggregatedStackComponent.PACKET_CODEC));
 }

@@ -1,83 +1,50 @@
 package tfh.agstack;
 
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 import tfh.agstack.config.ConfigScreen;
-import tfh.agstack.config.ModConfig;
 import tfh.agstack.screen.ExpandedPanel;
 
-public class AgstackClient implements ClientModInitializer {
-    private static KeyBinding configKeyBinding;
-    private static KeyBinding armorSwitchKeyBinding;  // 新增
+@Mod(value = Agstack.MOD_ID, dist = Dist.CLIENT)
+public class AgstackClient {
+    private static final KeyMapping CONFIG = new KeyMapping("key.agstack.open_config", GLFW.GLFW_KEY_G, "category.agstack");
+    private static final KeyMapping ARMOR_SWITCH = new KeyMapping("key.agstack.armor_switch", GLFW.GLFW_KEY_TAB, "category.agstack");
 
-    public static int getArmorSwitchKeyCode() {
-        if (armorSwitchKeyBinding == null) return GLFW.GLFW_KEY_TAB;
-        return armorSwitchKeyBinding.getDefaultKey().getCode(); // 或者 getKeyCode()
-    }
-
-    @Override
-    public void onInitializeClient() {
-        System.out.println("[agstack] AgstackClient initializing...");
-
-        configKeyBinding = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.agstack.open_config",
-                InputUtil.Type.KEYSYM,
-                GLFW.GLFW_KEY_G,
-                "category.agstack"
-        ));
-
-        // 新增：装备栏快速切换绑定，默认 Tab
-        armorSwitchKeyBinding = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.agstack.armor_switch",
-                InputUtil.Type.KEYSYM,
-                GLFW.GLFW_KEY_TAB,
-                "category.agstack"
-        ));
-
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // 配置按键
-            if (configKeyBinding.wasPressed()) {
-                System.out.println("[agstack] Config key pressed");
-                if (client.currentScreen == null) {
-                    client.setScreen(new ConfigScreen(null));
-                }
-            }
-
-            // 展开面板按键（HOLD模式）
-            if (client.player != null && client.currentScreen != null) {
-                ModConfig config = ModConfig.get();
-                if (config.expandBehavior == ModConfig.ExpandBehavior.HOLD) {
-                    boolean keyDown = isKeyPressed(config.expandKey);
-                    ExpandedPanel.setKeyHeld(keyDown);
-                }
-            }
+    public AgstackClient(IEventBus modBus, ModContainer container) {
+        modBus.addListener((RegisterKeyMappingsEvent event) -> {
+            event.register(CONFIG);
+            event.register(ARMOR_SWITCH);
         });
-
-        System.out.println("[agstack] AgstackClient initialized");
+        modBus.addListener(ExpandedPanel::registerTooltip);
+        container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new ConfigScreen(parent));
+        NeoForge.EVENT_BUS.addListener(AgstackClient::clientTick);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, ExpandedPanel::keyPressed);
+        NeoForge.EVENT_BUS.addListener(ExpandedPanel::closing);
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, ExpandedPanel::render);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, ExpandedPanel::filterTooltip);
     }
 
-    // 原有的 isKeyPressed 和 getKeyCodeFromTranslation 保持不变
-    private boolean isKeyPressed(String keyTranslation) {
-        int keyCode = getKeyCodeFromTranslation(keyTranslation);
-        if (keyCode == -1) return false;
-        long window = MinecraftClient.getInstance().getWindow().getHandle();
-        return InputUtil.isKeyPressed(window, keyCode);
+    public static boolean isArmorSwitchDown() {
+        return ARMOR_SWITCH.isDown();
     }
 
-    private int getKeyCodeFromTranslation(String translation) {
-        return switch (translation) {
-            case "key.keyboard.left.alt" -> GLFW.GLFW_KEY_LEFT_ALT;
-            case "key.keyboard.right.alt" -> GLFW.GLFW_KEY_RIGHT_ALT;
-            case "key.keyboard.left.ctrl" -> GLFW.GLFW_KEY_LEFT_CONTROL;
-            case "key.keyboard.right.ctrl" -> GLFW.GLFW_KEY_RIGHT_CONTROL;
-            case "key.keyboard.left.shift" -> GLFW.GLFW_KEY_LEFT_SHIFT;
-            case "key.keyboard.right.shift" -> GLFW.GLFW_KEY_RIGHT_SHIFT;
-            default -> -1;
-        };
+    private static void clientTick(ClientTickEvent.Post event) {
+        Minecraft client = Minecraft.getInstance();
+        while (CONFIG.consumeClick()) {
+            if (client.screen == null && client.player != null) {
+                client.setScreen(new ConfigScreen(null));
+            }
+        }
+        ExpandedPanel.tick(client);
     }
 }

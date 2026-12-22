@@ -1,352 +1,268 @@
 package tfh.agstack.screen;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.font.TextRenderer;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.tooltip.TooltipType;
-import net.minecraft.screen.slot.Slot;
-import net.minecraft.text.Text;
-import net.minecraft.util.Formatting;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.inventory.tooltip.TooltipComponent;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.client.event.RegisterClientTooltipComponentFactoriesEvent;
+import net.neoforged.neoforge.client.event.RenderTooltipEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
 import tfh.agstack.component.AggregatedStackComponent;
 import tfh.agstack.component.ModDataComponents;
 import tfh.agstack.config.ModConfig;
-import tfh.agstack.mixin.HandledScreenAccessor;
 import tfh.agstack.network.ExtractSubItemPayload;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
-public class ExpandedPanel {
-    private static Slot currentHoveredSlot = null;
-    private static boolean panelOpen = false;
-    private static boolean toggleState = false;
-    private static boolean keyHeld = false;
-    private static List<SubItemButton> subItemButtons = new ArrayList<>();
-    private static Slot displayedSlot = null;
-    private static int hoveredButtonIndex = -1;
+public final class ExpandedPanel {
+    private static final int CELL = 20;
 
-    public static void setKeyHeld(boolean held) {
-        keyHeld = held;
+    private static ExpandedPanel active;
+    private static boolean expandDown;
+    private static boolean waitForRelease;
+
+    private final AbstractContainerScreen<?> screen;
+    private final Slot source;
+    private Layout layout;
+    private AggregatedStackComponent displayed;
+    private boolean drawingTooltip;
+
+    private ExpandedPanel(AbstractContainerScreen<?> screen, Slot source) {
+        this.screen = screen;
+        this.source = source;
     }
 
-    public static void onScreenClose() {
-        panelOpen = false;
-        displayedSlot = null;
-        currentHoveredSlot = null;
-        subItemButtons.clear();
-        hoveredButtonIndex = -1;
+    public static void registerTooltip(RegisterClientTooltipComponentFactoriesEvent event) {
+        event.register(GridTooltip.class, grid -> grid);
     }
 
-    public static boolean onKeyPressed(HandledScreen<?> screen, int keyCode, int scanCode, int modifiers) {
-        if (!panelOpen || currentHoveredSlot == null || hoveredButtonIndex == -1) return false;
-        boolean isCtrlDown = (modifiers & 2) != 0;
-        if (keyCode == 81) {
-            discardSubItem(screen, hoveredButtonIndex, isCtrlDown);
-            return true;
+    public static boolean isOpen(Screen screen) {
+        return active != null && active.screen == screen && Minecraft.getInstance().screen == screen;
+    }
+
+    public static void closing(ScreenEvent.Closing event) {
+        if (active != null && active.screen == event.getScreen()) active = null;
+        expandDown = false;
+        waitForRelease = false;
+    }
+
+    private static void open(AbstractContainerScreen<?> screen) {
+        Minecraft client = Minecraft.getInstance();
+        Slot slot = screen.getSlotUnderMouse();
+        if (slot == null || client.player == null || client.getOverlay() != null || client.screen != screen
+                || !slot.mayPickup(client.player) || !slot.mayPlace(slot.getItem())) return;
+        var panel = new ExpandedPanel(screen, slot);
+        if (panel.contents() == null) return;
+        // 已在底层按下的鼠标必须由底层收到释放事件。
+        for (int button = 0; button <= GLFW.GLFW_MOUSE_BUTTON_LAST; button++) {
+            if (GLFW.glfwGetMouseButton(client.getWindow().getWindow(), button) == GLFW.GLFW_PRESS) return;
         }
-        return false;
+        active = panel;
+        waitForRelease = true;
     }
 
-    private static void discardSubItem(HandledScreen<?> screen, int subIndex, boolean wholeStack) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.getNetworkHandler() == null) return;
-        AggregatedStackComponent comp = currentHoveredSlot.getStack().get(ModDataComponents.AGGREGATED_STACK);
-        if (comp == null || subIndex >= comp.subItems().size()) return;
-        int syncId = screen.getScreenHandler().syncId;
-        int slotId = currentHoveredSlot.id;
-        ClientPlayNetworking.send(new ExtractSubItemPayload(syncId, slotId, subIndex, 3, false));
-        // 丢弃后也保持面板打开，但槽位可能变空，render 会检测并关闭
+    private AggregatedStackComponent contents() {
+        Minecraft client = Minecraft.getInstance();
+        var menu = screen.getMenu();
+        if (client.player == null || client.player.containerMenu != menu || !menu.getCarried().isEmpty()
+                || source.index < 0 || source.index >= menu.slots.size() || menu.getSlot(source.index) != source
+                || !source.isActive() || source.isFake() || !ModConfig.get().enabled) return null;
+        var comp = source.getItem().get(ModDataComponents.AGGREGATED_STACK.get());
+        return comp == null || comp.shouldConvertToNormal() ? null : comp;
     }
 
-    public static void render(DrawContext context, HandledScreen<?> screen, int mouseX, int mouseY) {
-        ModConfig config = ModConfig.get();
-        if (!config.enabled) return;
+    private static InputConstants.Key expandKey() {
+        String name = ModConfig.get().expandKey;
+        if (name == null) return InputConstants.UNKNOWN;
+        try {
+            return InputConstants.getKey(name.replace(".ctrl", ".control"));
+        } catch (IllegalArgumentException ignored) {
+            return InputConstants.UNKNOWN;
+        }
+    }
 
-        int screenX = ((HandledScreenAccessor) screen).getX();
-        int screenY = ((HandledScreenAccessor) screen).getY();
+    public static void tick(Minecraft client) {
+        if (!(client.screen instanceof AbstractContainerScreen<?> screen) || !ModConfig.get().enabled) {
+            active = null;
+            expandDown = waitForRelease = false;
+            return;
+        }
+        var key = expandKey();
+        expandDown = key.getType() == InputConstants.Type.KEYSYM && key.getValue() >= 0
+                && InputConstants.isKeyDown(client.getWindow().getWindow(), key.getValue());
+        if (!expandDown) waitForRelease = false;
+        if (active != null && (active.screen != screen || active.contents() == null)) active = null;
+        if (ModConfig.get().expandBehavior == ModConfig.ExpandBehavior.HOLD) {
+            if (!expandDown) active = null;
+            else if (!waitForRelease && active == null) open(screen);
+        }
+    }
 
-        Slot hoveredSlot = getSlotAt(screen, screenX, screenY, mouseX, mouseY);
-        boolean isHoveringAggregated = hoveredSlot != null &&
-                hoveredSlot.getStack().get(ModDataComponents.AGGREGATED_STACK) != null;
-
-        boolean shouldOpen = false;
-
-        switch (config.expandBehavior) {
-            case HOLD:
-                if (keyHeld) {
-                    if (displayedSlot == null && isHoveringAggregated) {
-                        displayedSlot = hoveredSlot;
-                    }
-                    if (isHoveringAggregated && hoveredSlot != displayedSlot) {
-                        displayedSlot = hoveredSlot;
-                    }
-                    shouldOpen = displayedSlot != null;
-                    if (shouldOpen) {
-                        panelOpen = true;
-                        currentHoveredSlot = displayedSlot;
-                    } else {
-                        if (panelOpen) panelOpen = false;
-                        currentHoveredSlot = null;
-                    }
+    public static void keyPressed(ScreenEvent.KeyPressed.Pre event) {
+        if (!(event.getScreen() instanceof AbstractContainerScreen<?> screen) || !ModConfig.get().enabled) return;
+        int key = event.getKeyCode();
+        int scanCode = event.getScanCode();
+        var client = Minecraft.getInstance();
+        if (key != GLFW.GLFW_KEY_UNKNOWN && InputConstants.getKey(key, scanCode).equals(expandKey())) {
+            if (!expandDown) {
+                if (isOpen(screen)) {
+                    if (ModConfig.get().expandBehavior == ModConfig.ExpandBehavior.TOGGLE) active = null;
+                    event.setCanceled(true);
                 } else {
-                    if (panelOpen) {
-                        panelOpen = false;
-                        currentHoveredSlot = null;
-                    }
-                    displayedSlot = null;
+                    open(screen);
+                    if (isOpen(screen)) event.setCanceled(true);
                 }
-                break;
-
-            case TOGGLE:
-                if (keyHeld && isHoveringAggregated && currentHoveredSlot != hoveredSlot) {
-                    toggleState = !toggleState;
-                    currentHoveredSlot = hoveredSlot;
-                }
-                shouldOpen = toggleState && currentHoveredSlot != null;
-                break;
-
-            case CLICK_OUTSIDE:
-                if (keyHeld && isHoveringAggregated && currentHoveredSlot != hoveredSlot) {
-                    panelOpen = true;
-                    currentHoveredSlot = hoveredSlot;
-                }
-                shouldOpen = panelOpen;
-                if (panelOpen && currentHoveredSlot != null) {
-                    int panelWidth = getPanelWidth();
-                    int panelHeight = getPanelHeight(currentHoveredSlot);
-                    int panelX = getPanelX(screenX, currentHoveredSlot, panelWidth);
-                    int panelY = getPanelY(screenY, currentHoveredSlot, panelHeight);
-                    if (mouseX < panelX || mouseX > panelX + panelWidth ||
-                            mouseY < panelY || mouseY > panelY + panelHeight) {
-                        panelOpen = false;
-                        currentHoveredSlot = null;
-                    }
-                }
-                break;
-        }
-
-        // 如果面板打开，但当前槽位已无效（比如槽位变空），自动关闭
-        if (panelOpen && currentHoveredSlot != null) {
-            ItemStack stack = currentHoveredSlot.getStack();
-            AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
-            if (stack.isEmpty() || comp == null || comp.isEmpty()) {
-                panelOpen = false;
-                currentHoveredSlot = null;
-                displayedSlot = null;
-                subItemButtons.clear();
-                hoveredButtonIndex = -1;
-                return;
             }
+            expandDown = true;
+        } else if (isOpen(screen)) {
+            if (key == GLFW.GLFW_KEY_ESCAPE || client.options.keyInventory.matches(key, scanCode)) {
+                active = null;
+            } else if (client.options.keyDrop.matches(key, scanCode)) {
+                var window = client.getWindow();
+                double x = client.mouseHandler.xpos() * window.getGuiScaledWidth() / window.getScreenWidth();
+                double y = client.mouseHandler.ypos() * window.getGuiScaledHeight() / window.getScreenHeight();
+                active.sendAt(x, y, 3, Screen.hasControlDown());
+            }
+            event.setCanceled(true);
         }
+    }
 
-        if (!panelOpen || currentHoveredSlot == null) {
-            subItemButtons.clear();
-            hoveredButtonIndex = -1;
+    public static void filterTooltip(RenderTooltipEvent.Pre event) {
+        if (isOpen(Minecraft.getInstance().screen) && !active.drawingTooltip) event.setCanceled(true);
+    }
+
+    public static void render(ScreenEvent.Render.Post event) {
+        if (!isOpen(event.getScreen()) || Minecraft.getInstance().getOverlay() != null) return;
+        var comp = active.contents();
+        if (comp == null) {
+            active = null;
             return;
         }
-
-        // 重新获取组件，确保数据最新
-        ItemStack stack = currentHoveredSlot.getStack();
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
-        if (comp == null || comp.isEmpty()) {
-            panelOpen = false;
-            currentHoveredSlot = null;
-            displayedSlot = null;
-            subItemButtons.clear();
-            hoveredButtonIndex = -1;
-            return;
-        }
-
-        int panelWidth = getPanelWidth();
-        int panelHeight = getPanelHeight(currentHoveredSlot);
-        int panelX = getPanelX(screenX, currentHoveredSlot, panelWidth);
-        int panelY = getPanelY(screenY, currentHoveredSlot, panelHeight);
-
-        context.getMatrices().push();
-        context.getMatrices().translate(0, 0, 500);
-        renderPanel(context, panelX, panelY, comp, mouseX, mouseY);
-        context.getMatrices().pop();
+        active.draw(event.getGuiGraphics(), event.getMouseX(), event.getMouseY(), comp);
     }
 
-    private static void renderPanel(DrawContext context, int panelX, int panelY,
-                                    AggregatedStackComponent comp, int mouseX, int mouseY) {
-        int slotWidth = 18;
-        int slotHeight = 18;
-        int columns = 7;
-        int rows = (int) Math.ceil(comp.subItems().size() / (double) columns);
-        int panelWidth = columns * slotWidth + 4;
-        int panelHeight = rows * slotHeight + 4;
+    private void draw(GuiGraphics graphics, int mouseX, int mouseY, AggregatedStackComponent comp) {
+        ItemStack stack = source.getItem();
+        Component title = Component.empty().append(stack.getHoverName()).withStyle(stack.getRarity().getStyleModifier());
+        var grid = new GridTooltip(comp, mouseX, mouseY);
+        var font = Minecraft.getInstance().font;
+        int anchorX = screen.getGuiLeft() + source.x + 8;
+        int anchorY = screen.getGuiTop() + source.y + 12;
 
-        context.fill(panelX - 2, panelY - 2, panelX + panelWidth + 2, panelY + panelHeight + 2, 0xFF000000);
-        context.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, 0xFF8B8B8B);
-        context.drawBorder(panelX - 1, panelY - 1, panelWidth + 2, panelHeight + 2, 0xFFAAAAAA);
+        // 提示框可能被其他模组延迟或取消。只接受本帧实际绘制的格子。
+        layout = null;
+        displayed = null;
+        drawingTooltip = true;
+        try {
+            graphics.renderTooltip(font, List.of(title), Optional.of(grid), stack, anchorX, anchorY);
+            if (grid.layout == null) return;
+            layout = grid.layout;
+            displayed = comp;
+            int hovered = layout.indexAt(mouseX, mouseY);
+            if (hovered < 0) return;
 
-        subItemButtons.clear();
-        hoveredButtonIndex = -1;
-        TextRenderer textRenderer = MinecraftClient.getInstance().textRenderer;
-
-        for (int i = 0; i < comp.subItems().size(); i++) {
-            ItemStack subItem = comp.subItems().get(i);
-            int col = i % columns;
-            int row = i / columns;
-            int itemX = panelX + col * slotWidth + 2;
-            int itemY = panelY + row * slotHeight + 2;
-
-            boolean isHovered = mouseX >= itemX && mouseX <= itemX + slotWidth &&
-                    mouseY >= itemY && mouseY <= itemY + slotHeight;
-            if (isHovered) {
-                hoveredButtonIndex = i;
+            // 等主提示框结束后再提交子物品，避免覆盖主提示框的物品上下文。
+            graphics.flush();
+            graphics.pose().pushPose();
+            try {
+                graphics.pose().translate(0, 0, 300);
+                graphics.renderTooltip(font, comp.getSubItem(hovered), mouseX, mouseY);
+            } finally {
+                graphics.pose().popPose();
             }
+        } finally {
+            drawingTooltip = false;
+        }
+    }
 
-            context.drawItem(subItem, itemX, itemY);
-            if (subItem.getCount() > 1) {
-                String count = String.valueOf(subItem.getCount());
-                context.getMatrices().push();
-                context.getMatrices().translate(0, 0, 300);
-                context.drawText(textRenderer, count, itemX + 16 - textRenderer.getWidth(count),
-                        itemY + 16 - 10, 0xFFFFFF, true);
-                context.getMatrices().pop();
-            }
-            if (subItem.isDamageable()) {
-                renderDamageBar(context, subItem, itemX, itemY);
-            }
-            if (i == comp.primaryIndex()) {
-                context.drawBorder(itemX - 1, itemY - 1, slotWidth, slotHeight, 0xFFFFFF00);
-            }
-            subItemButtons.add(new SubItemButton(itemX, itemY, slotWidth, slotHeight, i));
+    public static void mousePressed(double x, double y, int button) {
+        if (active == null) return;
+        if (active.layout == null || !active.layout.contains(x, y)) {
+            active = null;
+        } else if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT || button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            active.sendAt(x, y, button, button == GLFW.GLFW_MOUSE_BUTTON_LEFT && Screen.hasShiftDown());
+        }
+    }
+
+    private void sendAt(double x, double y, int button, boolean modifier) {
+        if (layout == null || contents() != displayed) return;
+        int index = layout.indexAt(x, y);
+        if (index >= 0) {
+            PacketDistributor.sendToServer(new ExtractSubItemPayload(screen.getMenu().containerId, source.index, index, button, modifier));
+        }
+    }
+
+    private static final class GridTooltip implements TooltipComponent, ClientTooltipComponent {
+        private final AggregatedStackComponent contents;
+        private final int mouseX;
+        private final int mouseY;
+        private final int columns;
+        private final int rows;
+        private Layout layout;
+
+        private GridTooltip(AggregatedStackComponent contents, int mouseX, int mouseY) {
+            this.contents = contents;
+            this.mouseX = mouseX;
+            this.mouseY = mouseY;
+            int count = contents.getSubItemCount();
+            columns = (int) Math.ceil(Math.sqrt(count));
+            rows = Math.ceilDiv(count, columns);
         }
 
-        if (hoveredButtonIndex != -1 && hoveredButtonIndex < comp.subItems().size()) {
-            ItemStack hoveredStack = comp.subItems().get(hoveredButtonIndex);
-            MinecraftClient client = MinecraftClient.getInstance();
-            if (client.world != null) {
-                Item.TooltipContext tooltipContext = Item.TooltipContext.create(client.world);
-                TooltipType tooltipType = client.options.advancedItemTooltips ? TooltipType.ADVANCED : TooltipType.BASIC;
-                List<Text> tooltip = hoveredStack.getTooltip(tooltipContext, client.player, tooltipType);
-                context.drawTooltip(textRenderer, tooltip, mouseX, mouseY);
-            } else {
-                List<Text> tooltip = new ArrayList<>();
-                tooltip.add(hoveredStack.getName().copy());
-                if (hoveredStack.getCount() > 1) {
-                    tooltip.add(Text.literal("数量: " + hoveredStack.getCount()).formatted(Formatting.GRAY));
+        @Override
+        public int getWidth(Font font) {
+            return columns * CELL;
+        }
+
+        @Override
+        public int getHeight() {
+            return rows * CELL;
+        }
+
+        @Override
+        public void renderImage(Font font, int x, int y, GuiGraphics graphics) {
+            // Tooltip Overhaul 会在布局后平移和缩放内容，点击与高亮都使用绘制时的坐标。
+            var pose = graphics.pose().last().pose();
+            if (pose.m00() <= 0 || pose.m11() <= 0) return;
+            layout = new Layout(pose.m30() + x * pose.m00(), pose.m31() + y * pose.m11(),
+                    CELL * pose.m00(), CELL * pose.m11(), columns, rows, contents.getSubItemCount());
+            int hovered = layout.indexAt(mouseX, mouseY);
+            for (int i = 0; i < contents.getSubItemCount(); i++) {
+                int left = x + i % columns * CELL;
+                int top = y + i / columns * CELL;
+                int tint = i == hovered ? 0x50FFFFFF : 0x16FFFFFF;
+                graphics.fill(left, top, left + CELL - 1, top + CELL - 1, tint);
+                if (i == contents.primaryIndex()) {
+                    graphics.renderOutline(left, top, CELL - 1, CELL - 1, 0xAAFFFFFF);
                 }
-                context.drawTooltip(textRenderer, tooltip, mouseX, mouseY);
+                ItemStack item = contents.getSubItem(i);
+                graphics.renderItem(item, left + 2, top + 2, i);
+                graphics.renderItemDecorations(font, item, left + 2, top + 2);
             }
         }
     }
 
-    private static void renderDamageBar(DrawContext context, ItemStack stack, int x, int y) {
-        if (stack.isDamageable()) {
-            int damage = stack.getDamage();
-            int maxDamage = stack.getMaxDamage();
-            if (damage > 0) {
-                int barWidth = Math.round(13.0F - (float) damage * 13.0F / (float) maxDamage);
-                context.fill(x + 2, y + 13, x + 2 + barWidth, y + 14, 0xFFFF0000);
-            }
-        }
-    }
-
-    public static boolean onMouseClick(HandledScreen<?> screen, double mouseX, double mouseY, int button) {
-        if (!panelOpen || currentHoveredSlot == null) return false;
-        if (button != 0) return false; // 只处理左键
-
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null) return false;
-        ItemStack cursor = client.player.currentScreenHandler.getCursorStack();
-
-        ItemStack stack = currentHoveredSlot.getStack();
-        AggregatedStackComponent comp = stack.get(ModDataComponents.AGGREGATED_STACK);
-        if (comp == null || comp.isEmpty()) return false;
-
-        int screenX = ((HandledScreenAccessor) screen).getX();
-        int screenY = ((HandledScreenAccessor) screen).getY();
-        int panelWidth = getPanelWidth();
-        int panelHeight = getPanelHeight(currentHoveredSlot);
-        int panelX = getPanelX(screenX, currentHoveredSlot, panelWidth);
-        int panelY = getPanelY(screenY, currentHoveredSlot, panelHeight);
-
-        if (mouseX < panelX - 2 || mouseX > panelX + panelWidth + 2 ||
-                mouseY < panelY - 2 || mouseY > panelY + panelHeight + 2) {
-            return false;
+    private record Layout(float x, float y, float cellWidth, float cellHeight, int columns, int rows, int count) {
+        boolean contains(double mx, double my) {
+            return mx >= x && mx < x + columns * cellWidth && my >= y && my < y + rows * cellHeight;
         }
 
-        for (SubItemButton btn : subItemButtons) {
-            if (mouseX >= btn.x && mouseX <= btn.x + btn.width &&
-                    mouseY >= btn.y && mouseY <= btn.y + btn.height) {
-
-                // 前置校验：光标必须为空
-                if (!cursor.isEmpty()) {
-                    // 光标有物品，操作无效，面板保持打开
-                    return true;
-                }
-
-                // 允许取出任意子物品（包括顶层）
-                if (client.getNetworkHandler() == null) return true;
-                int syncId = screen.getScreenHandler().syncId;
-                int slotId = currentHoveredSlot.id;
-                ClientPlayNetworking.send(new ExtractSubItemPayload(syncId, slotId, btn.index, 0, false));
-
-                // 不关闭面板，让 render 自动刷新显示
-                // 面板会在下一次渲染时更新
-                return true;
-            }
-        }
-
-        return true; // 点击面板空白，阻止原版操作
-    }
-
-    private static int getPanelX(int screenX, Slot slot, int panelWidth) {
-        int slotRight = screenX + slot.x + 16;
-        int screenWidth = MinecraftClient.getInstance().getWindow().getScaledWidth();
-        if (slotRight + panelWidth + 5 <= screenWidth) {
-            return slotRight + 2;
-        } else {
-            return screenX + slot.x - panelWidth - 2;
-        }
-    }
-
-    private static int getPanelY(int screenY, Slot slot, int panelHeight) {
-        int slotTop = screenY + slot.y;
-        int screenHeight = MinecraftClient.getInstance().getWindow().getScaledHeight();
-        int y = slotTop;
-        if (y + panelHeight > screenHeight - 10) {
-            y = screenHeight - panelHeight - 10;
-        }
-        if (y < 10) y = 10;
-        return y;
-    }
-
-    private static int getPanelWidth() {
-        return 7 * 18 + 4;
-    }
-
-    private static int getPanelHeight(Slot slot) {
-        if (currentHoveredSlot == null) return 0;
-        AggregatedStackComponent comp = currentHoveredSlot.getStack().get(ModDataComponents.AGGREGATED_STACK);
-        if (comp == null) return 0;
-        int rows = (int) Math.ceil(comp.subItems().size() / 7.0);
-        return rows * 18 + 4;
-    }
-
-    private static Slot getSlotAt(HandledScreen<?> screen, int screenX, int screenY, int mouseX, int mouseY) {
-        for (Slot slot : screen.getScreenHandler().slots) {
-            int slotX = screenX + slot.x;
-            int slotY = screenY + slot.y;
-            if (mouseX >= slotX && mouseX <= slotX + 16 && mouseY >= slotY && mouseY <= slotY + 16) {
-                return slot;
-            }
-        }
-        return null;
-    }
-
-    private static class SubItemButton {
-        final int x, y, width, height, index;
-        SubItemButton(int x, int y, int width, int height, int index) {
-            this.x = x; this.y = y; this.width = width; this.height = height; this.index = index;
+        int indexAt(double mx, double my) {
+            if (!contains(mx, my)) return -1;
+            int column = (int) ((mx - x) / cellWidth);
+            int row = (int) ((my - y) / cellHeight);
+            int index = row * columns + column;
+            return index < count ? index : -1;
         }
     }
 }

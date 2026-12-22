@@ -1,7 +1,7 @@
 package tfh.agstack.mixin;
 
-import net.minecraft.entity.player.PlayerInventory;
-import net.minecraft.item.ItemStack;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -11,62 +11,49 @@ import tfh.agstack.component.ModDataComponents;
 import tfh.agstack.config.ModConfig;
 import tfh.agstack.util.AggregationHelper;
 
-import java.util.List;
-
-@Mixin(PlayerInventory.class)
+@Mixin(Inventory.class)
 public abstract class InventoryMixin {
 
-    @Inject(method = "insertStack(Lnet/minecraft/item/ItemStack;)Z",
+    @Inject(method = "removeFromSelected", at = @At("HEAD"), cancellable = true)
+    private void agstack$dropSelected(boolean wholeStack, CallbackInfoReturnable<ItemStack> cir) {
+        if (wholeStack) return;
+        Inventory inventory = (Inventory) (Object) this;
+        var comp = inventory.getSelected().get(ModDataComponents.AGGREGATED_STACK.get());
+        if (comp == null || comp.isEmpty()) return;
+        ItemStack primary = comp.getPrimary().copy();
+        ItemStack dropped = primary.split(1);
+        var remaining = primary.isEmpty() ? comp.removeSubItem(comp.primaryIndex()) : comp.withUpdatedPrimary(primary);
+        inventory.setItem(inventory.selected, AggregatedStackComponent.createAggregatedStack(remaining));
+        cir.setReturnValue(dropped);
+    }
+
+    @Inject(method = "add(Lnet/minecraft/world/item/ItemStack;)Z",
             at = @At("HEAD"), cancellable = true)
     private void onInsertStack(ItemStack stack, CallbackInfoReturnable<Boolean> cir) {
         ModConfig config = ModConfig.get();
-        if (!config.autoPickupStack) return;
-        if (stack.isEmpty()) return;
+        if (!config.enabled || !config.autoPickupStack || stack.isEmpty()
+                || stack.has(ModDataComponents.AGGREGATED_STACK.get()) || stack.getMaxStackSize() <= 1) return;
+        Inventory inv = (Inventory) (Object) this;
+        if (inv.player.isCreative() && !config.creativeAutoStack) return;
 
-        if (config.isBlacklisted(stack)) {
-            return;
-        }
-
-        if (stack.get(ModDataComponents.AGGREGATED_STACK) != null) {
-            if (stack.getCount() != 1) stack.setCount(1);
-            return;
-        }
-
-        PlayerInventory inv = (PlayerInventory)(Object)this;
-
-        // 1. 尝试放入已有的聚合槽
-        for (int i = 0; i < inv.size(); i++) {
-            ItemStack existing = inv.getStack(i);
-            AggregatedStackComponent comp = existing.get(ModDataComponents.AGGREGATED_STACK);
-            if (comp != null && AggregationHelper.canAggregate(existing, stack) &&
-                    comp.getSubItemCount() < config.maxSubItems) {
-                if (!ItemStack.areItemsAndComponentsEqual(comp.getPrimary(), stack)) {
-                    continue;
-                }
-                AggregatedStackComponent newComp = comp.addSubItem(stack.copy());
-                // 更新聚合栈，外层 Item 类型可能不变（因为主物品未变），但为了安全，重新创建外层
-                ItemStack newAggregated = AggregatedStackComponent.createAggregatedStack(newComp);
-                inv.setStack(i, newAggregated);
-                stack.setCount(0);
-                cir.setReturnValue(true);
-                return;
+        int originalCount = stack.getCount();
+        // 先补已有聚合槽，再尝试普通槽。同组件的普通栈交给原版合并。
+        for (int pass = 0; pass < 2 && !stack.isEmpty(); pass++) {
+            for (int i = 0; i < inv.items.size() && !stack.isEmpty(); i++) {
+                ItemStack existing = inv.getItem(i);
+                if (existing.isEmpty() || existing == stack
+                        || existing.has(ModDataComponents.AGGREGATED_STACK.get()) != (pass == 0)
+                        || ItemStack.isSameItemSameComponents(existing, stack)
+                        || !AggregationHelper.canAggregate(existing, stack)) continue;
+                var transfer = AggregationHelper.transfer(existing, stack, stack.getCount(), inv.getMaxStackSize());
+                if (transfer.moved() == 0) continue;
+                inv.setItem(i, transfer.destination());
+                stack.shrink(transfer.moved());
             }
         }
-
-        // 2. 没有聚合槽，但存在同ID且组件不同的普通物品 -> 创建聚合槽
-        for (int i = 0; i < inv.size(); i++) {
-            ItemStack existing = inv.getStack(i);
-            if (!existing.isEmpty() && AggregationHelper.canAggregate(existing, stack) &&
-                    existing.get(ModDataComponents.AGGREGATED_STACK) == null &&
-                    !ItemStack.areItemsAndComponentsEqual(existing, stack)) {
-                AggregatedStackComponent newComp = new AggregatedStackComponent(
-                        List.of(existing.copy(), stack.copy()), 0);
-                ItemStack aggregated = AggregatedStackComponent.createAggregatedStack(newComp);
-                inv.setStack(i, aggregated);
-                stack.setCount(0);
-                cir.setReturnValue(true);
-                return;
-            }
+        if (stack.getCount() < originalCount) {
+            if (!stack.isEmpty()) inv.add(-1, stack);
+            cir.setReturnValue(true);
         }
     }
 }

@@ -1,23 +1,22 @@
 package tfh.agstack.network;
 
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
-import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import tfh.agstack.Agstack;
 
-public record CycleSlotPrimaryPayload(int syncId, String inventoryClassName, int slotIndex, int direction) implements CustomPayload {
-    public static final CustomPayload.Id<CycleSlotPrimaryPayload> ID = new CustomPayload.Id<>(Agstack.id("cycle_slot_primary"));
-    public static final PacketCodec<RegistryByteBuf, CycleSlotPrimaryPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.INTEGER, CycleSlotPrimaryPayload::syncId,
-            PacketCodecs.STRING, CycleSlotPrimaryPayload::inventoryClassName,
-            PacketCodecs.INTEGER, CycleSlotPrimaryPayload::slotIndex,
-            PacketCodecs.INTEGER, CycleSlotPrimaryPayload::direction,
+public record CycleSlotPrimaryPayload(int syncId, int slotIndex, int direction) implements CustomPacketPayload {
+    public static final CustomPacketPayload.Type<CycleSlotPrimaryPayload> ID = new CustomPacketPayload.Type<>(Agstack.id("cycle_slot_primary"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, CycleSlotPrimaryPayload> CODEC = StreamCodec.composite(
+            ByteBufCodecs.INT, CycleSlotPrimaryPayload::syncId,
+            ByteBufCodecs.INT, CycleSlotPrimaryPayload::slotIndex,
+            ByteBufCodecs.INT, CycleSlotPrimaryPayload::direction,
             CycleSlotPrimaryPayload::new
     );
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

@@ -1,59 +1,49 @@
 package tfh.agstack;
 
-import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tfh.agstack.component.LegacyStackRepair;
 import tfh.agstack.component.ModDataComponents;
 import tfh.agstack.config.ModConfig;
 import tfh.agstack.network.*;
 import tfh.agstack.trash.TrashManager;
 
-public class Agstack implements ModInitializer {
-	public static final String MOD_ID = "agstack";
-	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+@Mod(Agstack.MOD_ID)
+public class Agstack {
+    public static final String MOD_ID = "agstack";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-	@Override
-	public void onInitialize() {
-		ModDataComponents.register();
-		ModConfig.load();
+    public Agstack(IEventBus modBus) {
+        ModDataComponents.TYPES.register(modBus);
+        ModConfig.load();
+        modBus.addListener(Agstack::registerPayloads);
+        NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post event) -> LegacyStackRepair.tick(event.getEntity()));
+        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> TrashManager.tickRecords());
+        NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) ->
+                TrashManager.removePlayer(event.getEntity().getUUID()));
+        LOGGER.info("Aggregated Stack Mod initialized successfully");
+    }
 
-		// 原有网络注册
-		PayloadTypeRegistry.playC2S().register(CycleSlotPrimaryPayload.ID, CycleSlotPrimaryPayload.CODEC);
-		ServerPlayNetworking.registerGlobalReceiver(CycleSlotPrimaryPayload.ID, new CycleSlotPrimaryHandler());
-		PayloadTypeRegistry.playC2S().register(CyclePrimaryPayload.ID, CyclePrimaryPayload.CODEC);
-		ServerPlayNetworking.registerGlobalReceiver(CyclePrimaryPayload.ID, new CyclePrimaryHandler());
-		PayloadTypeRegistry.playC2S().register(ConfigSyncPayload.ID, ConfigSyncPayload.CODEC);
-		PayloadTypeRegistry.playS2C().register(ConfigSyncPayload.ID, ConfigSyncPayload.CODEC);
-		ServerPlayNetworking.registerGlobalReceiver(ConfigSyncPayload.ID, new ConfigSyncHandler());
-		PayloadTypeRegistry.playC2S().register(ExtractSubItemPayload.ID, ExtractSubItemPayload.CODEC);
-		ServerPlayNetworking.registerGlobalReceiver(ExtractSubItemPayload.ID, new ExtractSubItemHandler());
+    private static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        var registrar = event.registrar("1");
+        registrar.playToServer(CycleSlotPrimaryPayload.ID, CycleSlotPrimaryPayload.CODEC, CycleSlotPrimaryHandler::handle);
+        registrar.playToServer(CyclePrimaryPayload.ID, CyclePrimaryPayload.CODEC, CyclePrimaryHandler::handle);
+        registrar.playToServer(ConfigSyncPayload.ID, ConfigSyncPayload.CODEC, ConfigSyncHandler::handle);
+        registrar.playToServer(ExtractSubItemPayload.ID, ExtractSubItemPayload.CODEC, ExtractSubItemHandler::handle);
+        registrar.playToServer(CycleArmorPrimaryPayload.ID, CycleArmorPrimaryPayload.CODEC, CycleArmorPrimaryHandler::handle);
+        registrar.playToServer(TrashDeletePayload.ID, TrashDeletePayload.CODEC, TrashDeleteHandler::handle);
+        registrar.playToServer(TrashUndoPayload.ID, TrashUndoPayload.CODEC, TrashUndoHandler::handle);
+    }
 
-		// 注册快速切换装备包
-		PayloadTypeRegistry.playC2S().register(CycleArmorPrimaryPayload.ID, CycleArmorPrimaryPayload.CODEC);
-		ServerPlayNetworking.registerGlobalReceiver(CycleArmorPrimaryPayload.ID, new CycleArmorPrimaryHandler());
-
-		// 注册垃圾桶网络包
-		PayloadTypeRegistry.playC2S().register(TrashDeletePayload.ID, TrashDeletePayload.CODEC);
-		ServerPlayNetworking.registerGlobalReceiver(TrashDeletePayload.ID, new TrashDeleteHandler());
-		PayloadTypeRegistry.playC2S().register(TrashUndoPayload.ID, TrashUndoPayload.CODEC);
-		ServerPlayNetworking.registerGlobalReceiver(TrashUndoPayload.ID, new TrashUndoHandler());
-
-		// 注册服务端 tick 事件，用于超时清理
-		ServerTickEvents.END_SERVER_TICK.register(server -> TrashManager.tickRecords());
-
-		// 玩家断开时清除记录
-		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-				TrashManager.removePlayer(handler.getPlayer().getUuid())
-		);
-
-		LOGGER.info("Aggregated Stack Mod initialized successfully");
-	}
-
-	public static net.minecraft.util.Identifier id(String path) {
-		return net.minecraft.util.Identifier.of(MOD_ID, path);
-	}
+    public static ResourceLocation id(String path) {
+        return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
+    }
 }

@@ -1,14 +1,14 @@
 package tfh.agstack.mixin;
 
-import net.minecraft.entity.EquipmentSlot;
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.util.Hand;
-import net.minecraft.util.TypedActionResult;
-import net.minecraft.world.World;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -19,171 +19,90 @@ import tfh.agstack.component.ModDataComponents;
 
 @Mixin(ItemStack.class)
 public abstract class ItemStackMixin {
-
-    @Shadow public abstract int getCount();
-    @Shadow public abstract void setCount(int count);
-    @Shadow public abstract ItemStack copy();
-
-    @Unique
-    private static final ThreadLocal<Boolean> processing = ThreadLocal.withInitial(() -> false);
-
-    /**
-     * 拦截 setCount，强制聚合槽数量只能为 0 或 1
-     */
-    @Inject(method = "setCount", at = @At("HEAD"), cancellable = true)
-    private void onSetCount(int newCount, CallbackInfo ci) {
-        if (processing.get()) return;
-        ItemStack self = (ItemStack)(Object)this;
-        AggregatedStackComponent comp = self.get(ModDataComponents.AGGREGATED_STACK);
-        if (comp == null || comp.isEmpty()) return;
-
-        int oldCount = getCount();
-
-        if (newCount != 0 && newCount != 1) {
-            if (newCount < oldCount && newCount == 0) {
-                // 正常清空，允许
-            } else {
-                ci.cancel();
-                return;
-            }
-        }
-
-        if (newCount < oldCount) {
-            ci.cancel();
-            processing.set(true);
-            try {
-                int consumed = oldCount - newCount;
-                ItemStack primary = comp.getPrimary().copy();
-                int primaryCount = primary.getCount();
-                if (primaryCount <= consumed) {
-                    AggregatedStackComponent newComp = comp.removeSubItem(comp.primaryIndex());
-                    if (newComp == null || newComp.subItems().isEmpty()) {
-                        self.setCount(0);
-                    } else {
-                        self.set(ModDataComponents.AGGREGATED_STACK, newComp);
-                        newComp.applyToItemStack(self);
-                        self.setCount(1);
-                    }
-                } else {
-                    primary.setCount(primaryCount - consumed);
-                    AggregatedStackComponent newComp = comp.withUpdatedPrimary(primary);
-                    self.set(ModDataComponents.AGGREGATED_STACK, newComp);
-                    newComp.applyToItemStack(self);
-                    self.setCount(1);
-                }
-            } finally {
-                processing.set(false);
-            }
+    // 旧存档和网络同步都经过这个构造器。还原仅含一组物品的旧聚合槽。
+    @Inject(method = "<init>(Lnet/minecraft/core/Holder;ILnet/minecraft/core/component/DataComponentPatch;)V", at = @At("RETURN"))
+    private void agstack$restoreSingle(Holder<Item> item, int count, DataComponentPatch patch, CallbackInfo ci) {
+        if (patch.isEmpty() || !ModDataComponents.AGGREGATED_STACK.isBound()) return;
+        ItemStack self = (ItemStack) (Object) this;
+        var comp = self.get(ModDataComponents.AGGREGATED_STACK.get());
+        if (comp != null && comp.getSubItemCount() == 1 && comp.getSubItem(0).is(self.getItem())) {
+            comp.withNewPrimary(0).applyToItemStack(self);
         }
     }
 
-    /**
-     * 处理耐久消耗
-     */
-    @Inject(method = "damage(ILnet/minecraft/entity/LivingEntity;Lnet/minecraft/entity/EquipmentSlot;)V",
-            at = @At("HEAD"), cancellable = true)
-    private void onDamage(int amount, LivingEntity livingEntity, EquipmentSlot slot, CallbackInfo ci) {
-        if (processing.get()) return;
-        ItemStack self = (ItemStack)(Object)this;
-        AggregatedStackComponent comp = self.get(ModDataComponents.AGGREGATED_STACK);
+    // 移动和拆分物品也会调用 setCount(0)，只在实际消耗时更新子物品。
+    @Inject(method = "consume", at = @At("HEAD"), cancellable = true)
+    private void agstack$consume(int amount, LivingEntity user, CallbackInfo ci) {
+        ItemStack self = (ItemStack) (Object) this;
+        var comp = self.get(ModDataComponents.AGGREGATED_STACK.get());
         if (comp == null || comp.isEmpty()) return;
-
-        processing.set(true);
-        try {
+        if (user == null || !user.hasInfiniteMaterials()) {
             ItemStack primary = comp.getPrimary().copy();
-            primary.damage(amount, livingEntity, slot);
-            if (primary.getDamage() >= primary.getMaxDamage()) {
-                AggregatedStackComponent newComp = comp.removeSubItem(comp.primaryIndex());
-                if (newComp == null || newComp.subItems().isEmpty()) {
-                    self.setCount(0);
-                } else {
-                    self.set(ModDataComponents.AGGREGATED_STACK, newComp);
-                    newComp.applyToItemStack(self);
-                }
-            } else {
-                self.set(ModDataComponents.AGGREGATED_STACK, comp.withUpdatedPrimary(primary));
-                comp.applyToItemStack(self);
-            }
-        } finally {
-            processing.set(false);
+            primary.shrink(amount);
+            agstack$updatePrimary(self, comp, primary, user);
         }
         ci.cancel();
     }
 
-    /**
-     * 拦截 finishUsing，使聚合栈中的药水/炖菜能正确触发效果并返还容器
-     */
-    @Inject(method = "finishUsing", at = @At("HEAD"), cancellable = true)
-    private void onFinishUsing(World world, LivingEntity user, CallbackInfoReturnable<ItemStack> cir) {
-        if (processing.get()) return;
-        ItemStack self = (ItemStack)(Object)this;
-        AggregatedStackComponent comp = self.get(ModDataComponents.AGGREGATED_STACK);
+    @Inject(method = "consumeAndReturn", at = @At("HEAD"), cancellable = true)
+    private void agstack$consumeAndReturn(int amount, LivingEntity user, CallbackInfoReturnable<ItemStack> cir) {
+        ItemStack self = (ItemStack) (Object) this;
+        var comp = self.get(ModDataComponents.AGGREGATED_STACK.get());
         if (comp == null || comp.isEmpty()) return;
-
-        processing.set(true);
-        try {
-            ItemStack primary = comp.getPrimary().copy();
-            ItemStack usedResult = primary.finishUsing(world, user);
-
-            if (ItemStack.areItemsAndComponentsEqual(primary, usedResult)) {
-                int oldCount = primary.getCount();
-                int newCount = usedResult.getCount();
-                if (newCount < oldCount) {
-                    int consumed = oldCount - newCount;
-                    reducePrimaryByCount(comp, self, consumed);
-                }
-            } else {
-                AggregatedStackComponent newComp = comp.removeSubItem(comp.primaryIndex());
-                if (!usedResult.isEmpty()) {
-                    if (user instanceof PlayerEntity player) {
-                        player.getInventory().offerOrDrop(usedResult);
-                    } else {
-                        user.dropStack(usedResult);
-                    }
-                }
-                if (newComp == null || newComp.subItems().isEmpty()) {
-                    self.setCount(0);
-                    cir.setReturnValue(ItemStack.EMPTY);
-                } else {
-                    self.set(ModDataComponents.AGGREGATED_STACK, newComp);
-                    newComp.applyToItemStack(self);
-                    self.setCount(1);
-                    cir.setReturnValue(self);
-                }
-                cir.cancel();
-                return;
-            }
-
-            if (self.isEmpty()) {
-                cir.setReturnValue(ItemStack.EMPTY);
-            } else {
-                cir.setReturnValue(self);
-            }
-            cir.cancel();
-        } finally {
-            processing.set(false);
-        }
+        ItemStack result = comp.getPrimary().copyWithCount(Math.min(amount, comp.getPrimary().getCount()));
+        self.consume(result.getCount(), user);
+        cir.setReturnValue(result);
     }
 
+    @Inject(method = "hurtAndBreak(ILnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/entity/EquipmentSlot;)V",
+            at = @At("HEAD"), cancellable = true)
+    private void agstack$hurt(int amount, LivingEntity user, EquipmentSlot slot, CallbackInfo ci) {
+        ItemStack self = (ItemStack) (Object) this;
+        var comp = self.get(ModDataComponents.AGGREGATED_STACK.get());
+        if (comp == null || comp.isEmpty()) return;
+        ItemStack primary = comp.getPrimary().copy();
+        primary.hurtAndBreak(amount, user, slot);
+        agstack$updatePrimary(self, comp, primary, user);
+        ci.cancel();
+    }
+
+    @Inject(method = "finishUsingItem", at = @At("HEAD"), cancellable = true)
+    private void agstack$finish(Level level, LivingEntity user, CallbackInfoReturnable<ItemStack> cir) {
+        ItemStack self = (ItemStack) (Object) this;
+        var comp = self.get(ModDataComponents.AGGREGATED_STACK.get());
+        if (comp == null || comp.isEmpty()) return;
+        ItemStack primary = comp.getPrimary().copy();
+        ItemStack result = primary.finishUsingItem(level, user);
+        if (!result.isEmpty() && !result.is(comp.getPrimary().getItem())) {
+            if (!level.isClientSide) {
+                if (user instanceof Player player) player.getInventory().placeItemBackInInventory(result);
+                else user.spawnAtLocation(result);
+            }
+            result = ItemStack.EMPTY;
+        }
+        agstack$updatePrimary(self, comp, result, user);
+        cir.setReturnValue(self.isEmpty() ? ItemStack.EMPTY : self);
+    }
 
     @Unique
-    private void reducePrimaryByCount(AggregatedStackComponent comp, ItemStack self, int amount) {
-        ItemStack primary = comp.getPrimary().copy();
-        int newCount = primary.getCount() - amount;
-        if (newCount <= 0) {
-            AggregatedStackComponent newComp = comp.removeSubItem(comp.primaryIndex());
-            if (newComp == null || newComp.subItems().isEmpty()) {
-                self.setCount(0);
-            } else {
-                self.set(ModDataComponents.AGGREGATED_STACK, newComp);
-                newComp.applyToItemStack(self);
-                self.setCount(1);
-            }
+    private static void agstack$updatePrimary(ItemStack self, AggregatedStackComponent comp, ItemStack primary, LivingEntity user) {
+        var remaining = primary.isEmpty() ? comp.removeSubItem(comp.primaryIndex()) : comp.withUpdatedPrimary(primary);
+        if (remaining == null) {
+            self.setCount(0);
+        } else if (remaining.getPrimary().is(self.getItem())) {
+            remaining.applyToItemStack(self);
         } else {
-            primary.setCount(newCount);
-            AggregatedStackComponent newComp = comp.withUpdatedPrimary(primary);
-            self.set(ModDataComponents.AGGREGATED_STACK, newComp);
-            newComp.applyToItemStack(self);
+            // 不同材质的装备需替换整个物品栈。
+            if (user != null) {
+                for (EquipmentSlot slot : EquipmentSlot.values()) {
+                    if (user.getItemBySlot(slot) == self) {
+                        user.setItemSlot(slot, AggregatedStackComponent.createAggregatedStack(remaining));
+                        self.setCount(0);
+                        return;
+                    }
+                }
+            }
+            remaining.applyToItemStack(self);
         }
     }
 }
