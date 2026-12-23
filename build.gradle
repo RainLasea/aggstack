@@ -5,7 +5,7 @@ plugins {
 
 version = project.mod_version
 group = project.maven_group
-base.archivesName = "agstack-neoforge-${project.minecraft_version}"
+base.archivesName = "dcstack-neoforge-${project.minecraft_version}"
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -22,7 +22,7 @@ neoForge {
         }
     }
     mods {
-        agstack { sourceSet sourceSets.main }
+        dcstack { sourceSet sourceSets.main }
     }
 }
 
@@ -40,7 +40,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 jar {
-    from('LICENSE') { rename { 'LICENSE_agstack' } }
+    from('LICENSE') { rename { 'LICENSE_dcstack' } }
 }
 
 publishing {

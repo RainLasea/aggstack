@@ -1,0 +1,21 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "tfh.dcstack.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins": [
+		"BundleContentsMixin",
+		"ScreenHandlerMixin",
+		"ItemStackMixin",
+		"PlayerEntityMixin",
+		"InventoryMixin"
+	],
+	"client": [
+		"HandledScreenMixin",
+		"GuiGraphicsMixin",
+		"MouseMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

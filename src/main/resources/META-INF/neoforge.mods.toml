@@ -1,26 +1,26 @@
 modLoader="javafml"
 loaderVersion="[4,)"
 license="MIT"
-issueTrackerURL="https://github.com/s220515001/agstack/issues"
+issueTrackerURL="https://github.com/s220515001/dcstack/issues"
 
 [[mods]]
-modId="agstack"
+modId="dcstack"
 version="${version}"
-displayName="AggStack"
+displayName="DCStack"
 authors="_375_!"
-logoFile="assets/agstack/icon.png"
+logoFile="assets/dcstack/icon.png"
 description="Group items with different data components in a single inventory slot."
 
 [[mixins]]
-config="agstack.mixins.json"
+config="dcstack.mixins.json"
 
-[[dependencies.agstack]]
+[[dependencies.dcstack]]
 modId="neoforge"
 type="required"
 versionRange="[21.1,21.2)"
 side="BOTH"
 
-[[dependencies.agstack]]
+[[dependencies.dcstack]]
 modId="minecraft"
 type="required"
 versionRange="[${minecraft_version}]"
